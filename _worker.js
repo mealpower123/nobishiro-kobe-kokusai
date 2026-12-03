@@ -2599,15 +2599,41 @@ function adminCoachCodeIssuedPage(team, coachCode) {
   return layout({ title: "指導者コードを発行しました", headerSub: "運営専用", body });
 }
 
-/* 学年ごとの平均（2026-12-03 本人指示で追加）：管理画面のチーム詳細に出す。
+/* 学年ごとの平均（2026-12-03 本人指示で追加。同日に本人が確認・了承した内容で
+   正式な機能として専用ページ化）：管理画面のチーム詳細から入れる専用ページ
+   /admin/teams/:id/grade-averages に、測定の全項目の一覧表で出す。
    項目と計算方法は指導者画面のチーム平均とまったく同じにする（各選手の
    項目ごとの最新値の平均。項目ごとに、値がある選手だけで平均する。
    睡眠・疲労感・体の痛みは最新のコンディショニング記録がある選手だけが対象）。
    対象は有効な選手のみ（指導者画面とそろえる）。対象人数はその学年の選手数
    （測定値がない選手も人数には含む）。学年が未設定の選手は「学年未設定」の
    行に分けて集計し、未設定の選手がいない場合はその行自体を出さない。
-   選手がいない学年は「選手なし」と分かる形で出す */
-async function gradeAveragesSectionHtml(env, team) {
+   選手がいない学年は「選手なし」と分かる形で出す。
+   チーム詳細側には一覧表を出さず、専用ページへの案内カードだけを置く
+   （二重表示にしない） */
+const GRADE_AVG_GROUPS = [
+  { key: 1, label: "1年" },
+  { key: 2, label: "2年" },
+  { key: 3, label: "3年" },
+  { key: null, label: "学年未設定" },
+];
+const GRADE_AVG_ITEMS = [
+  { key: "height", label: "身長", unit: "cm" },
+  { key: "weight", label: "体重", unit: "kg" },
+  { key: "muscle", label: "筋肉量", unit: "kg" },
+  { key: "fat_pct", label: "体脂肪率", unit: "%" },
+  { key: "ffm", label: "除脂肪量", unit: "kg" },
+  { key: "smr_pct", label: "骨格筋率", unit: "%" },
+  { key: "ffmi", label: "FFMI", unit: "" },
+  { key: "sleep_hours", label: "睡眠", unit: "時間", cond: true },
+  { key: "fatigue", label: "疲労感", unit: "", cond: true },
+  { key: "pain", label: "体の痛み", unit: "", cond: true },
+];
+
+/* 学年ごとの平均の集計本体。戻り値は学年グループの配列
+   （{ key, label, count, values: { 項目キー: 表示文字列 } }）。
+   選手がいない学年（1〜3年）は count 0 で返し、学年未設定は選手がいる場合だけ含める */
+async function gradeAveragesData(env, team) {
   const membersRes = await env.DB.prepare("SELECT * FROM members WHERE team_id = ? AND COALESCE(active, 1) = 1 ORDER BY sort ASC, id ASC").bind(team.id).all();
   const members = membersRes.results || [];
   const recsRes = await env.DB.prepare("SELECT * FROM records WHERE team_id = ? ORDER BY round ASC, id ASC").bind(team.id).all();
@@ -2619,27 +2645,56 @@ async function gradeAveragesSectionHtml(env, team) {
     const vs = vals.filter((v) => v !== null && v !== undefined);
     return vs.length ? (vs.reduce((a, b) => a + b, 0) / vs.length).toFixed(1) : "—";
   };
-  const groups = [
-    { key: 1, label: "1年" },
-    { key: 2, label: "2年" },
-    { key: 3, label: "3年" },
-    { key: null, label: "学年未設定" },
-  ];
-  const rows = groups.map((g) => {
+  const groups = [];
+  for (const g of GRADE_AVG_GROUPS) {
     const gs = members.filter((m) => gradeOf(m) === g.key);
-    if (!gs.length) {
-      if (g.key === null) return "";
-      return `<tr><td>${g.label}</td><td>0名</td><td colspan="10">選手なし</td></tr>`;
+    if (!gs.length && g.key === null) continue;
+    const values = {};
+    for (const item of GRADE_AVG_ITEMS) {
+      values[item.key] = avgOf(gs.map((m) => {
+        if (item.cond) {
+          const cl = latestCondByMember.get(Number(m.id));
+          return cl ? num(cl[item.key]) : null;
+        }
+        const it = itemsByMember.get(Number(m.id));
+        return it ? it[item.key].val : null;
+      }));
     }
-    const itemAvg = (key) => avgOf(gs.map((m) => { const it = itemsByMember.get(Number(m.id)); return it ? it[key].val : null; }));
-    const condAvg = (key) => avgOf(gs.map((m) => { const cl = latestCondByMember.get(Number(m.id)); return cl ? num(cl[key]) : null; }));
-    return `<tr><td>${g.label}</td><td>${gs.length}名</td><td>${itemAvg("height")}</td><td>${itemAvg("weight")}</td><td>${itemAvg("muscle")}</td><td>${itemAvg("fat_pct")}</td><td>${itemAvg("ffm")}</td><td>${itemAvg("smr_pct")}</td><td>${itemAvg("ffmi")}</td><td>${condAvg("sleep_hours")}</td><td>${condAvg("fatigue")}</td><td>${condAvg("pain")}</td></tr>`;
+    groups.push({ key: g.key, label: g.label, count: gs.length, values });
+  }
+  return groups;
+}
+
+/* 学年ごとの平均の専用ページ（管理画面・管理者ログイン必須のルートからのみ呼ばれる） */
+async function adminGradeAveragesPage(env, team) {
+  const groups = await gradeAveragesData(env, team);
+  const total = groups.reduce((a, g) => a + g.count, 0);
+  const headCells = GRADE_AVG_ITEMS.map((it) => `<th>${it.label}${it.unit ? `<br><span style="font-size:11px;font-weight:400;">${it.unit}</span>` : ""}</th>`).join("");
+  const rows = groups.map((g) => {
+    if (!g.count) return `<tr><td style="font-weight:800;">${g.label}</td><td>0名</td><td colspan="${GRADE_AVG_ITEMS.length}">選手なし</td></tr>`;
+    const cells = GRADE_AVG_ITEMS.map((it) => `<td>${g.values[it.key]}</td>`).join("");
+    return `<tr><td style="font-weight:800;">${g.label}</td><td>${g.count}名</td>${cells}</tr>`;
   }).join("");
+  const body = `
+  <p><a href="/admin/teams/${team.id}">← ${esc(team.name)} の管理画面に戻る</a></p>
+  <h2>学年ごとの平均</h2>
+  <div class="card">
+    <p style="font-size:14px;">チーム：<b>${esc(team.name)}</b>／対象人数：<b>${total}名</b>（有効な選手のみ）</p>
+    <table><tr><th>学年</th><th>対象人数</th>${headCells}</tr>${rows}</table>
+    <p class="note">指導者画面のチーム平均と同じ項目・同じ計算方法です（各選手の項目ごとの最新値の平均。項目ごとに、値がある選手だけで平均します。値が1つもない項目は「—」です）。睡眠・疲労感・体の痛みは、最新のコンディショニング記録がある選手だけが対象です（疲労感・体の痛みは1〜10で、数字が大きいほど疲れ・痛みが強い）。対象人数は、その学年の選手の人数です（測定値がない選手も人数には含みます）。</p>
+    <p class="note">学年が未設定の選手は「学年未設定」として分けて集計します（未設定の選手がいない場合は、その行は出ません）。学年は、選手本人のプロフィール設定と、指導者画面の選手情報の編集で設定できます。</p>
+  </div>`;
+  return layout({ title: `${team.name} の学年ごとの平均`, headerSub: "運営専用", body, wide: true });
+}
+
+/* チーム詳細に置く、学年ごとの平均（専用ページ）への案内カード。
+   一覧表そのものは専用ページだけに出し、ここには重ねて出さない */
+function gradeAveragesLinkCardHtml(team) {
   return `
   <h2>学年ごとの平均</h2>
   <div class="card">
-    <table><tr><th>学年</th><th>対象人数</th><th>身長</th><th>体重</th><th>筋肉量</th><th>体脂肪率</th><th>除脂肪量</th><th>骨格筋率</th><th>FFMI</th><th>睡眠</th><th>疲労感</th><th>体の痛み</th></tr>${rows}</table>
-    <p class="note">指導者画面のチーム平均と同じ項目・同じ計算方法です（各選手の項目ごとの最新値の平均。項目ごとに、値がある選手だけで平均します。睡眠・疲労感・体の痛みは、最新のコンディショニング記録がある選手だけが対象です）。対象人数は、その学年の選手の人数です（測定値がない選手も人数には含みます）。学年が未設定の選手は「学年未設定」として分けて集計します。学年は、選手本人のプロフィール設定と、指導者画面の選手情報の編集で設定できます。</p>
+    <p style="font-size:14px;">学年ごと（1年／2年／3年／学年未設定）に分けた、測定の全項目の平均と対象人数を、専用ページの一覧表で確認できます。計算方法は、指導者画面のチーム平均と同じです（各選手の項目ごとの最新値の平均）。</p>
+    <p style="margin-top:10px;"><a class="btn" href="/admin/teams/${team.id}/grade-averages">学年ごとの平均を見る</a></p>
   </div>`;
 }
 
@@ -2694,8 +2749,9 @@ async function adminTeamPage(env, team, message = "") {
   }
   /* チーム共通の追加の測定項目（運営は一覧の確認のみ。操作は指導者画面から。2026-11-27） */
   const measureItems = await teamMeasureItems(env, team.id);
-  /* 学年ごとの平均（2026-12-03 本人指示で追加） */
-  const gradeAvgHtml = await gradeAveragesSectionHtml(env, team);
+  /* 学年ごとの平均は専用ページ（/admin/teams/:id/grade-averages）で出す。
+     チーム詳細には案内カードだけを置き、一覧表を二重に出さない */
+  const gradeAvgHtml = gradeAveragesLinkCardHtml(team);
   const body = `
   <p><a href="/admin">← チーム一覧に戻る</a></p>
   <h2>${esc(team.name)}（/t/${esc(team.slug)}）</h2>
@@ -3114,6 +3170,14 @@ async function handleAdmin(env, request, url, path) {
     const team = await env.DB.prepare("SELECT * FROM teams WHERE id = ?").bind(Number(tm[1])).first();
     if (!team) return html("Not found", 404);
     return html(await adminTeamPage(env, team, url.searchParams.get("msg") || ""));
+  }
+
+  /* 学年ごとの平均の専用ページ（管理画面・管理者ログイン必須エリア内） */
+  const ga = path.match(/^\/admin\/teams\/(\d+)\/grade-averages$/);
+  if (ga && method === "GET") {
+    const team = await env.DB.prepare("SELECT * FROM teams WHERE id = ?").bind(Number(ga[1])).first();
+    if (!team) return html("Not found", 404);
+    return html(await adminGradeAveragesPage(env, team));
   }
 
   const pr = path.match(/^\/admin\/members\/(\d+)\/phone-reset$/);
