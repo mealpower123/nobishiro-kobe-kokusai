@@ -6349,12 +6349,12 @@ async function coachPage(env, team, notice = "", opts = {}) {
 
   /* 食事記録一覧への入口（2026-12-03 本人確認・了承済みで追加。神戸国際の指導者からの
      要望）。コンディショニング・測定記録とは別枠として、独立したセクションで出す。
-     中身は専用ページ（/coach/meals）で、選手ごとの食事記録（テキストのみ）と
-     1日の合計摂取カロリーを確認できる */
+     中身は専用ページ（/coach/meals）で、日付を選ぶと、その日の全選手の食事記録
+     （テキストのみ）と1日の合計摂取カロリーを一覧で確認できる */
   body += `
   <h2>食事記録一覧</h2>
   <div class="card">
-    <p style="font-size:14px;">選手ごとの食事記録（テキスト）と、1日の合計摂取カロリーを確認できます。写真は表示されません。</p>
+    <p style="font-size:14px;">日付を選ぶと、その日の全選手の食事記録（テキスト）と、1日の合計摂取カロリーを一覧で確認できます。写真は表示されません。</p>
     <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/coach/meals">食事記録一覧を見る</a></p>
   </div>`;
 
@@ -6409,44 +6409,49 @@ async function coachPage(env, team, notice = "", opts = {}) {
   return layout({ title: "指導者画面", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
 }
 
-/* 指導者画面の「食事記録一覧」（2026-12-03 本人確認・了承済みで追加。神戸国際の
-   指導者からの要望）。コンディショニング・測定記録とは別枠の専用ページで、
-   選手を選ぶと、その選手の食事記録が新しい順に並ぶ。表示はテキストだけ
-   （日付・区分・メモ）とし、写真は出さない。あわせて、その日の合計摂取カロリー
-   （選手が入力した日だけ）も日ごとに確認できる。見られるのは自チームの選手だけで、
+/* 指導者画面の「食事記録一覧」（2026-12-03 本人確認・了承済みで追加し、同日に本人の
+   追加指示で「日付を選ぶと、その日の全選手分がリストで見られる」形に作り替えた。
+   神戸国際の指導者からの要望）。コンディショニング・測定記録とは別枠の専用ページで、
+   上で日付を選ぶ（初期表示は当日）と、その日の全選手の食事記録（テキストだけ：
+   区分・メモ。写真は出さない）と、その日の合計摂取カロリーが、名簿順のリストで
+   そのままスクロールして見られる（選手を選んで開く必要はない）。カロリー未入力の
+   選手は「未入力」、その日に食事記録もカロリーも無い選手も一覧に出して
+   「この日の記録はありません」と分かる表示にする。見られるのは自チームの選手だけで、
    ルート側で hasCoachAccess を必須にする */
-async function coachMealsPage(env, team, selectedId) {
+async function coachMealsPage(env, team, dateParam) {
+  const rawDate = String(dateParam || "").trim();
+  const date = validLogDate(rawDate) ? rawDate : todayJst();
   const membersRes = await env.DB.prepare("SELECT * FROM members WHERE team_id = ? AND COALESCE(active, 1) = 1 ORDER BY sort ASC, id ASC").bind(team.id).all();
   const members = sortMembersByRosterOrder(membersRes.results || []);
   let body = `<p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>`;
   body += `<h2>食事記録一覧</h2>`;
-  const selected = members.find((m) => Number(m.id) === Number(selectedId)) || members[0] || null;
-  if (!selected) {
+  if (!members.length) {
     body += `<div class="card"><p style="font-size:14px;">まだ登録した選手はいません。</p></div>`;
     return layout({ title: "食事記録一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
   }
-  const chips = members.map((m) => {
-    const on = Number(m.id) === Number(selected.id);
-    return `<a href="/t/${esc(team.slug)}/coach/meals?member=${m.id}" style="display:inline-block;padding:6px 12px;margin:0 6px 6px 0;border-radius:999px;border:1px solid var(--orange);font-size:13.5px;text-decoration:none;${on ? "background:var(--orange);color:#2B2622;font-weight:800;" : "background:#fff;color:#2B2622;"}">${esc(m.name)}${gradeOf(m) !== null ? `（${gradeOf(m)}年）` : ""}</a>`;
-  }).join("");
-  const logs = await memberMealLogs(env, selected.id);
-  const calMap = await memberMealCalorieMap(env, selected.id);
-  const byDate = new Map();
-  for (const l of logs) {
-    if (!byDate.has(l.log_date)) byDate.set(l.log_date, []);
-    byDate.get(l.log_date).push(l);
+  const logsRes = await env.DB.prepare("SELECT * FROM meal_logs WHERE team_id = ? AND log_date = ? ORDER BY id ASC").bind(team.id, date).all();
+  const logsByMember = new Map();
+  for (const l of logsRes.results || []) {
+    const mid = Number(l.member_id);
+    if (!logsByMember.has(mid)) logsByMember.set(mid, []);
+    logsByMember.get(mid).push(l);
   }
-  for (const d of calMap.keys()) {
-    if (!byDate.has(d)) byDate.set(d, []);
-  }
-  const dates = [...byDate.keys()].sort().reverse();
-  let recordsHtml = "";
-  if (!dates.length) {
-    recordsHtml = `<p style="font-size:14px;margin-top:12px;">まだ食事記録がありません。</p>`;
-  } else {
-    recordsHtml = dates.map((d) => {
-      const dayLogs = [...(byDate.get(d) || [])].sort((a, b) => mealTypeOrder(a.meal_type) - mealTypeOrder(b.meal_type) || Number(a.id) - Number(b.id));
-      const entries = dayLogs.map((l) => {
+  const calRes = await env.DB.prepare("SELECT member_id, calories FROM meal_calories WHERE team_id = ? AND log_date = ?").bind(team.id, date).all();
+  const calByMember = new Map();
+  for (const r of calRes.results || []) calByMember.set(Number(r.member_id), Number(r.calories));
+  const base = `/t/${esc(team.slug)}/coach/meals`;
+  const prevDate = addDaysStr(date, -1);
+  const nextDate = addDaysStr(date, 1);
+  const today = todayJst();
+  const wd = WEEKDAY_JA[new Date(`${date}T00:00:00Z`).getUTCDay()];
+  const memberBlocks = members.map((m) => {
+    const mid = Number(m.id);
+    const dayLogs = [...(logsByMember.get(mid) || [])].sort((a, b) => mealTypeOrder(a.meal_type) - mealTypeOrder(b.meal_type) || Number(a.id) - Number(b.id));
+    const calText = calByMember.has(mid) ? `${calByMember.get(mid).toLocaleString("ja-JP")} kcal` : null;
+    const calLine = `<div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>`;
+    let entries = "";
+    if (dayLogs.length) {
+      entries = dayLogs.map((l) => {
         const memo = String(l.memo || "").trim()
           ? `<p style="font-size:14px;white-space:pre-wrap;margin-top:2px;">${esc(l.memo)}</p>`
           : `<p style="font-size:14px;margin-top:2px;color:var(--muted,#8a7f72);">（メモなし）</p>`;
@@ -6455,20 +6460,27 @@ async function coachMealsPage(env, team, selectedId) {
             ${memo}
           </div>`;
       }).join("");
-      const calText = fmtMealCalorie(calMap, d);
-      return `<div style="margin-top:14px;">
-        <div style="font-weight:800;font-size:15px;">${fmtDayHead(d)}</div>
-        <div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>
-        ${entries}
-      </div>`;
-    }).join("");
-  }
+    } else if (calText) {
+      entries = `<p style="font-size:14px;margin-top:6px;color:var(--muted,#8a7f72);">食事の記録（テキスト）はありません。</p>`;
+    } else {
+      entries = `<p style="font-size:14px;margin-top:6px;color:var(--muted,#8a7f72);">この日の記録はありません。</p>`;
+    }
+    return `<div style="margin-top:16px;padding-top:12px;border-top:2px solid #f0e4d3;">
+      <div style="font-weight:800;font-size:15.5px;">${esc(m.name)}${gradeOf(m) !== null ? `（${gradeOf(m)}年）` : ""}</div>
+      ${calLine}
+      ${entries}
+    </div>`;
+  }).join("");
   body += `
   <div class="card">
-    <p class="note" style="margin:0 0 10px;">選手を選ぶと、その選手の食事記録（テキストのみ）と、1日の合計摂取カロリーが見られます。写真は表示されません。</p>
-    <div>${chips}</div>
-    <h3 style="margin-top:16px;">${esc(selected.name)} さんの食事記録</h3>
-    ${recordsHtml}
+    <p class="note" style="margin:0 0 10px;">日付を選ぶと、その日の全選手の食事記録（テキストのみ）と、1日の合計摂取カロリーが一覧で見られます。写真は表示されません。</p>
+    <form method="GET" action="${base}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <input type="date" name="date" value="${esc(date)}" required style="font-size:15px;padding:6px 8px;">
+      <button class="btn orange" type="submit">この日の記録を見る</button>
+    </form>
+    <p style="margin-top:10px;font-size:14px;"><a href="${base}?date=${prevDate}">← 前の日</a>　<a href="${base}?date=${nextDate}">次の日 →</a>${date !== today ? `　<a href="${base}">今日に戻る</a>` : ""}</p>
+    <h3 style="margin-top:16px;">${fmtLogDate(date)}（${wd}）の食事記録</h3>
+    ${memberBlocks}
   </div>`;
   return layout({ title: "食事記録一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
 }
@@ -6779,11 +6791,12 @@ async function handleTeam(env, request, url, path) {
     return html(await coachPage(env, team, url.searchParams.get("msg") || "", { canBroadcast }));
   }
 
-  /* 食事記録一覧（指導者画面の別枠。2026-12-03 本人確認・了承済みで追加）。
-     指導者コードで入った指導者・管理者のみ。自チームの選手だけが見られる */
+  /* 食事記録一覧（指導者画面の別枠。2026-12-03 本人確認・了承済みで追加し、
+     同日に日付選択＋全選手リスト形式へ作り替え）。指導者コードで入った指導者・
+     管理者のみ。自チームの選手だけが見られる */
   if (rest === "/coach/meals" && method === "GET") {
     if (!(await hasCoachAccess(env, request, team))) return redirect(`/t/${team.slug}/coach-login`);
-    return html(await coachMealsPage(env, team, url.searchParams.get("member") || ""));
+    return html(await coachMealsPage(env, team, url.searchParams.get("date") || ""));
   }
 
   /* 全員へのコメント（一斉送信。2026-11-29 本人指示で追加）。
