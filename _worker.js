@@ -1537,6 +1537,21 @@ const SCHEMA = [
     created_at TEXT NOT NULL,
     updated_at TEXT
   )`,
+  /* 1日の合計摂取カロリー（2026-12-03 本人確認・了承済みで追加。神戸国際の指導者からの
+     要望）。食事ごとに分けたカロリー欄は作らず、選手が朝・昼・夕・補食をひっくるめた
+     その日1日分の合計を自分で計算して、日ごとに1つだけ入力する形。選手×日付で1つの値
+     （UNIQUE(member_id, log_date)）。食事記録（meal_logs）とは独立した日単位の値で、
+     食事記録が無い日にも入力できる。写真の3か月自動削除の対象ではない（記録として残る） */
+  `CREATE TABLE IF NOT EXISTS meal_calories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    team_id INTEGER NOT NULL,
+    member_id INTEGER NOT NULL,
+    log_date TEXT NOT NULL,
+    calories INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    UNIQUE (member_id, log_date)
+  )`,
 ];
 
 /* 既存DB（旧スキーマ）向けの列追加。すでにある場合は失敗するので握りつぶす */
@@ -3027,6 +3042,7 @@ async function adminBackupJson(env) {
     coach_comments: await all("SELECT * FROM coach_comments ORDER BY id ASC"),
     goals: await all("SELECT * FROM goals ORDER BY id ASC"),
     meal_logs: await all("SELECT * FROM meal_logs ORDER BY id ASC"),
+    meal_calories: await all("SELECT * FROM meal_calories ORDER BY id ASC"),
     /* 食事写真はバイナリ本体（data）を含めず、メタ情報だけを含める（2026-12-01）。
        JSON が写真の分量で膨らむのを避けるための叩き台の判断で、写真本体の保全は
        本番運用で R2 化する際にあわせて見直す */
@@ -3225,6 +3241,7 @@ async function handleAdmin(env, request, url, path) {
     await deleteProfilePhotoObjectsForTeam(env, team.id);
     await env.DB.prepare("DELETE FROM profile_photos WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM meal_logs WHERE team_id = ?").bind(team.id).run();
+    await env.DB.prepare("DELETE FROM meal_calories WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM pending_logins WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM sessions WHERE team_id = ? OR member_id IN (SELECT id FROM members WHERE team_id = ?)").bind(team.id, team.id).run();
     await env.DB.prepare("DELETE FROM members WHERE team_id = ?").bind(team.id).run();
@@ -3580,6 +3597,7 @@ async function deleteMemberCompletely(env, team, member) {
   /* 顔写真も実体（R2／D1）ごと消す（2026-12-03 追加） */
   await deleteProfilePhoto(env, member.id);
   await env.DB.prepare("DELETE FROM meal_logs WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM meal_calories WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM records WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM record_values WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM training_logs WHERE member_id = ?").bind(member.id).run();
@@ -4749,6 +4767,38 @@ async function getMealLog(env, memberId, logId) {
   return env.DB.prepare("SELECT * FROM meal_logs WHERE id = ? AND member_id = ?").bind(logId, memberId).first();
 }
 
+/* その選手の「1日の合計摂取カロリー」の対応表（log_date → kcal）。
+   選手が日ごとに入力した値（meal_calories）を、個人ページの週表示と
+   指導者画面の食事記録一覧で日ごとに引くために使う */
+async function memberMealCalorieMap(env, memberId) {
+  const res = await env.DB.prepare("SELECT log_date, calories FROM meal_calories WHERE member_id = ? ORDER BY log_date ASC").bind(memberId).all();
+  const map = new Map();
+  for (const r of res.results || []) map.set(String(r.log_date), Number(r.calories));
+  return map;
+}
+
+/* 1日の合計摂取カロリーの入力検証：日付（必須・実在）／カロリー（0〜20000kcal の整数）。
+   カロリー欄が空欄のときは、その日の値を消す（clear）扱いにする */
+function parseMealCalorieForm(f) {
+  const date = String(f.log_date || "").trim();
+  if (!validLogDate(date)) return { error: "日付を正しく入力してください。" };
+  const raw = String(f.calories ?? "").trim();
+  if (raw === "") return { date, clear: true };
+  if (!/^\d+$/.test(raw)) return { error: "カロリーは0〜20000の整数で入力してください。" };
+  const calories = Number(raw);
+  if (!Number.isInteger(calories) || calories < 0 || calories > 20000) {
+    return { error: "カロリーは0〜20000の整数で入力してください。" };
+  }
+  return { date, calories };
+}
+
+/* 1日の合計摂取カロリーの表示（kcal の桁区切りつき）。未入力の日は null を返し、
+   呼び出し側で「未入力」と分かる表示にする */
+function fmtMealCalorie(calMap, dateStr) {
+  if (!calMap || !calMap.has(dateStr)) return null;
+  return `${Number(calMap.get(dateStr)).toLocaleString("ja-JP")} kcal`;
+}
+
 /* その選手の写真の状態対応表（meal_log_id → { id, active, purged }）。一覧表示用に
    バイナリ本体は読まず、保存先の有無（R2キー／D1 BLOB）と削除済みの印だけを引く。
    active＝いま見られる写真がある／purged＝保存期間を過ぎて自動削除された */
@@ -5028,12 +5078,15 @@ function fmtWeekRange(startStr) {
    週の切り替えは個人ページのクエリ ?mw=YYYY-MM-DD（その週の任意の日）で受け、
    前の週・次の週へのリンクで移動する。写真は認証付きルートのサムネイルで出し、
    タップすると写真単体の表示（大きい表示）へ進む */
-function mealSection(team, member, logs, photoMap, editable, weekParam) {
+function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) {
   const base = `/t/${esc(team.slug)}/member/${member.id}`;
+  const cal = calMap || new Map();
   const thisWeek = weekStartOf(todayJst());
   const start = weekParam && validLogDate(weekParam) ? weekStartOf(weekParam) : thisWeek;
   const end = addDaysStr(start, 6);
   const inWeek = logs.filter((l) => l.log_date >= start && l.log_date <= end);
+  /* 合計摂取カロリーだけ入力した日（食事記録が無い日）も、その週の日として出す */
+  const calDatesInWeek = [...cal.keys()].filter((d) => d >= start && d <= end);
   const prevWeek = addDaysStr(start, -7);
   const nextWeek = addDaysStr(start, 7);
   let inner = `
@@ -5044,13 +5097,33 @@ function mealSection(team, member, logs, photoMap, editable, weekParam) {
       </div>
       ${start !== thisWeek ? `<p style="margin-top:6px;font-size:13.5px;"><a href="${base}#sec-meals">今週の記録に戻る</a></p>` : ""}
       <p class="note" style="margin-top:8px;">写真は直近3か月分まで見られます（記録日から3か月を過ぎた写真は、自動で削除されます）。</p>`;
-  if (!inWeek.length) {
+  /* 1日の合計摂取カロリーの入力欄（本人のときだけ。欄は1つだけ：朝・昼・夕・補食を
+     ひっくるめたその日の合計を、選手が自分で計算して日ごとに入力する形。
+     すでに値がある日に同じ日付で保存すると上書きされ、カロリー欄を空欄で保存すると
+     その日の値が消える） */
+  if (editable) {
+    inner += `
+      <form method="POST" action="${base}/meal-calorie" style="margin-top:12px;padding:10px 12px;border:1px solid #f0e4d3;border-radius:10px;background:#fdfaf5;">
+        <div style="font-weight:800;font-size:14.5px;">1日の合計摂取カロリーを入力する</div>
+        <p class="note" style="margin-top:4px;">朝食・昼食・夕食・補食を合わせた、その日1日分の合計を入力してください（食事ごとに分ける必要はありません）。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:8px;">
+          <label style="margin:0;font-size:13px;">日付<input name="log_date" type="date" required value="${todayJst()}" style="display:block;margin-top:4px;"></label>
+          <label style="margin:0;font-size:13px;">合計（kcal）<input name="calories" type="number" inputmode="numeric" min="0" max="20000" step="1" placeholder="例：3200" style="display:block;margin-top:4px;width:130px;"></label>
+          <button class="btn" type="submit" style="margin:0;">保存する</button>
+        </div>
+        <p class="note" style="margin-top:6px;">入れた値は、その日の見出しの下に表示されます。カロリー欄を空欄で保存すると、その日の値は消えます。</p>
+      </form>`;
+  }
+  if (!inWeek.length && !calDatesInWeek.length) {
     inner += `<p style="font-size:14px;margin-top:12px;">この週の食事記録はまだありません。${editable ? "食べたものを写真とメモで残せます。" : ""}</p>`;
   } else {
     const byDate = new Map();
     for (const l of inWeek) {
       if (!byDate.has(l.log_date)) byDate.set(l.log_date, []);
       byDate.get(l.log_date).push(l);
+    }
+    for (const d of calDatesInWeek) {
+      if (!byDate.has(d)) byDate.set(d, []);
     }
     const dates = [...byDate.keys()].sort().reverse();
     inner += dates.map((d) => {
@@ -5075,8 +5148,10 @@ function mealSection(team, member, logs, photoMap, editable, weekParam) {
           </div>
         </div>`;
       }).join("");
+      const calText = fmtMealCalorie(cal, d);
       return `<div style="margin-top:12px;">
         <div style="font-weight:800;font-size:15px;">${fmtDayHead(d)}</div>
+        <div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>
         ${entries}
       </div>`;
     }).join("");
@@ -6011,7 +6086,8 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
   try { await purgeOldMealPhotos(env, member.id); } catch (e) {}
   const mealLogs = await memberMealLogs(env, member.id);
   const mealPhotoMap = await mealPhotoStateMap(env, member.id);
-  body += accSection("sec-meals", "食事記録", { cnt: mealLogs.length ? `${mealLogs.length}件` : "", hint: "週ごとに表示", open: !!mealWeek }, mealSection(team, member, mealLogs, mealPhotoMap, ownView, mealWeek));
+  const mealCalMap = await memberMealCalorieMap(env, member.id);
+  body += accSection("sec-meals", "食事記録", { cnt: mealLogs.length ? `${mealLogs.length}件` : "", hint: "週ごとに表示", open: !!mealWeek }, mealSection(team, member, mealLogs, mealPhotoMap, ownView, mealWeek, mealCalMap));
   /* 指導者からのコメントは、折りたたみセクションの最後に置く（見本v3） */
   body += commentsAcc;
   body += moreFoldScript();
@@ -6271,6 +6347,17 @@ async function coachPage(env, team, notice = "", opts = {}) {
     </div>`;
   }
 
+  /* 食事記録一覧への入口（2026-12-03 本人確認・了承済みで追加。神戸国際の指導者からの
+     要望）。コンディショニング・測定記録とは別枠として、独立したセクションで出す。
+     中身は専用ページ（/coach/meals）で、選手ごとの食事記録（テキストのみ）と
+     1日の合計摂取カロリーを確認できる */
+  body += `
+  <h2>食事記録一覧</h2>
+  <div class="card">
+    <p style="font-size:14px;">選手ごとの食事記録（テキスト）と、1日の合計摂取カロリーを確認できます。写真は表示されません。</p>
+    <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/coach/meals">食事記録一覧を見る</a></p>
+  </div>`;
+
   /* 全員へのコメント（一斉送信。2026-11-29 本人指示で追加）。
      フォームは指導者セッションで見ているときだけ出す（管理者は閲覧のみで、書き込みは
      個別コメントと同じく指導者セッションだけ。送信可否はルート側でも再ガードする）。
@@ -6320,6 +6407,70 @@ async function coachPage(env, team, notice = "", opts = {}) {
   </div>
   <form method="POST" action="/t/${esc(team.slug)}/coach-logout" style="margin-top:20px;"><button class="btn" type="submit" style="background:#fff;color:#2B2622;border:1px solid var(--line);">指導者ログインをログアウト</button></form>`;
   return layout({ title: "指導者画面", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
+}
+
+/* 指導者画面の「食事記録一覧」（2026-12-03 本人確認・了承済みで追加。神戸国際の
+   指導者からの要望）。コンディショニング・測定記録とは別枠の専用ページで、
+   選手を選ぶと、その選手の食事記録が新しい順に並ぶ。表示はテキストだけ
+   （日付・区分・メモ）とし、写真は出さない。あわせて、その日の合計摂取カロリー
+   （選手が入力した日だけ）も日ごとに確認できる。見られるのは自チームの選手だけで、
+   ルート側で hasCoachAccess を必須にする */
+async function coachMealsPage(env, team, selectedId) {
+  const membersRes = await env.DB.prepare("SELECT * FROM members WHERE team_id = ? AND COALESCE(active, 1) = 1 ORDER BY sort ASC, id ASC").bind(team.id).all();
+  const members = sortMembersByRosterOrder(membersRes.results || []);
+  let body = `<p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>`;
+  body += `<h2>食事記録一覧</h2>`;
+  const selected = members.find((m) => Number(m.id) === Number(selectedId)) || members[0] || null;
+  if (!selected) {
+    body += `<div class="card"><p style="font-size:14px;">まだ登録した選手はいません。</p></div>`;
+    return layout({ title: "食事記録一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
+  }
+  const chips = members.map((m) => {
+    const on = Number(m.id) === Number(selected.id);
+    return `<a href="/t/${esc(team.slug)}/coach/meals?member=${m.id}" style="display:inline-block;padding:6px 12px;margin:0 6px 6px 0;border-radius:999px;border:1px solid var(--orange);font-size:13.5px;text-decoration:none;${on ? "background:var(--orange);color:#2B2622;font-weight:800;" : "background:#fff;color:#2B2622;"}">${esc(m.name)}${gradeOf(m) !== null ? `（${gradeOf(m)}年）` : ""}</a>`;
+  }).join("");
+  const logs = await memberMealLogs(env, selected.id);
+  const calMap = await memberMealCalorieMap(env, selected.id);
+  const byDate = new Map();
+  for (const l of logs) {
+    if (!byDate.has(l.log_date)) byDate.set(l.log_date, []);
+    byDate.get(l.log_date).push(l);
+  }
+  for (const d of calMap.keys()) {
+    if (!byDate.has(d)) byDate.set(d, []);
+  }
+  const dates = [...byDate.keys()].sort().reverse();
+  let recordsHtml = "";
+  if (!dates.length) {
+    recordsHtml = `<p style="font-size:14px;margin-top:12px;">まだ食事記録がありません。</p>`;
+  } else {
+    recordsHtml = dates.map((d) => {
+      const dayLogs = [...(byDate.get(d) || [])].sort((a, b) => mealTypeOrder(a.meal_type) - mealTypeOrder(b.meal_type) || Number(a.id) - Number(b.id));
+      const entries = dayLogs.map((l) => {
+        const memo = String(l.memo || "").trim()
+          ? `<p style="font-size:14px;white-space:pre-wrap;margin-top:2px;">${esc(l.memo)}</p>`
+          : `<p style="font-size:14px;margin-top:2px;color:var(--muted,#8a7f72);">（メモなし）</p>`;
+        return `<div style="padding:8px 0;border-top:1px solid #f0e4d3;">
+            <span style="display:inline-block;background:var(--orange-light,#FDEBD3);border:1px solid var(--orange);border-radius:999px;padding:1px 10px;font-size:13px;font-weight:800;">${esc(mealTypeLabel(l.meal_type))}</span>
+            ${memo}
+          </div>`;
+      }).join("");
+      const calText = fmtMealCalorie(calMap, d);
+      return `<div style="margin-top:14px;">
+        <div style="font-weight:800;font-size:15px;">${fmtDayHead(d)}</div>
+        <div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>
+        ${entries}
+      </div>`;
+    }).join("");
+  }
+  body += `
+  <div class="card">
+    <p class="note" style="margin:0 0 10px;">選手を選ぶと、その選手の食事記録（テキストのみ）と、1日の合計摂取カロリーが見られます。写真は表示されません。</p>
+    <div>${chips}</div>
+    <h3 style="margin-top:16px;">${esc(selected.name)} さんの食事記録</h3>
+    ${recordsHtml}
+  </div>`;
+  return layout({ title: "食事記録一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
 }
 
 /* ===== 指導者向けCSVダウンロード（自チーム分のみ。ルート側で hasCoachAccess を必須にする） =====
@@ -6626,6 +6777,13 @@ async function handleTeam(env, request, url, path) {
     const coachSess = await getSession(env, request, COACH_COOKIE, "coach");
     const canBroadcast = !!(coachSess && Number(coachSess.team_id) === Number(team.id));
     return html(await coachPage(env, team, url.searchParams.get("msg") || "", { canBroadcast }));
+  }
+
+  /* 食事記録一覧（指導者画面の別枠。2026-12-03 本人確認・了承済みで追加）。
+     指導者コードで入った指導者・管理者のみ。自チームの選手だけが見られる */
+  if (rest === "/coach/meals" && method === "GET") {
+    if (!(await hasCoachAccess(env, request, team))) return redirect(`/t/${team.slug}/coach-login`);
+    return html(await coachMealsPage(env, team, url.searchParams.get("member") || ""));
   }
 
   /* 全員へのコメント（一斉送信。2026-11-29 本人指示で追加）。
@@ -7437,6 +7595,32 @@ async function handleTeam(env, request, url, path) {
     await deleteMealPhotosForLog(env, g.member.id, log.id);
     await env.DB.prepare("DELETE FROM meal_logs WHERE id = ? AND member_id = ?").bind(log.id, g.member.id).run();
     return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent("食事記録を削除しました")}`);
+  }
+
+  /* 1日の合計摂取カロリーの保存（2026-12-03 本人確認・了承済みで追加）。
+     その選手本人のセッションだけ（ガードは食事記録と共通＝trainingGuard）。
+     選手×日付で1つの値を持ち、保存は上書き（INSERT ... ON CONFLICT で更新）。
+     カロリー欄が空欄のときは、その日の値を消す */
+  const mealCal = rest.match(/^\/member\/(\d+)\/meal-calorie$/);
+  if (mealCal && method === "POST") {
+    const g = await trainingGuard(Number(mealCal[1]));
+    if (g.error) return g.error;
+    const f = await readForm(request);
+    const parsed = parseMealCalorieForm(f);
+    const back = `/t/${team.slug}/member/${g.member.id}`;
+    if (parsed.error) {
+      return redirect(`${back}?msg=${encodeURIComponent(parsed.error)}`);
+    }
+    if (parsed.clear) {
+      await env.DB.prepare("DELETE FROM meal_calories WHERE member_id = ? AND log_date = ?").bind(g.member.id, parsed.date).run();
+      return redirect(`${back}?msg=${encodeURIComponent(`${fmtDayHead(parsed.date)}の合計摂取カロリーを消しました`)}`);
+    }
+    await env.DB.prepare(
+      `INSERT INTO meal_calories (team_id, member_id, log_date, calories, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(member_id, log_date) DO UPDATE SET calories = excluded.calories, updated_at = excluded.updated_at`
+    ).bind(team.id, g.member.id, parsed.date, parsed.calories, nowIso(), nowIso()).run();
+    return redirect(`${back}?msg=${encodeURIComponent(`${fmtDayHead(parsed.date)}の合計摂取カロリー（${parsed.calories.toLocaleString("ja-JP")} kcal）を保存しました`)}`);
   }
 
   /* メモを見返す（全部見る）：その選手のメモすべてを折りたたみなしで時系列（古い順）に並べる専用ページ。
