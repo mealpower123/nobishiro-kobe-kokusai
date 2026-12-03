@@ -4769,7 +4769,7 @@ async function getMealLog(env, memberId, logId) {
 
 /* その選手の「1日の合計摂取カロリー」の対応表（log_date → kcal）。
    選手が日ごとに入力した値（meal_calories）を、個人ページの週表示と
-   指導者画面の食事記録一覧で日ごとに引くために使う */
+   指導者画面の摂取カロリー一覧で日ごとに引くために使う */
 async function memberMealCalorieMap(env, memberId) {
   const res = await env.DB.prepare("SELECT log_date, calories FROM meal_calories WHERE member_id = ? ORDER BY log_date ASC").bind(memberId).all();
   const map = new Map();
@@ -6347,15 +6347,16 @@ async function coachPage(env, team, notice = "", opts = {}) {
     </div>`;
   }
 
-  /* 食事記録一覧への入口（2026-12-03 本人確認・了承済みで追加。神戸国際の指導者からの
-     要望）。コンディショニング・測定記録とは別枠として、独立したセクションで出す。
-     中身は専用ページ（/coach/meals）で、日付を選ぶと、その日の全選手の食事記録
-     （テキストのみ）と1日の合計摂取カロリーを一覧で確認できる */
+  /* 摂取カロリー一覧への入口（2026-12-03 本人確認・了承済みで追加。神戸国際の指導者
+     からの要望）。コンディショニング・測定記録とは別枠として、独立したセクションで
+     出す。中身は専用ページ（/coach/meals）で、日付を選ぶと、その日の全選手の
+     1日の合計摂取カロリーだけを一覧で確認できる（食事記録の内容は指導者画面には
+     出さない。指導者の要望は「合計の摂取カロリーだけ」のため） */
   body += `
-  <h2>食事記録一覧</h2>
+  <h2>摂取カロリー一覧</h2>
   <div class="card">
-    <p style="font-size:14px;">日付を選ぶと、その日の全選手の食事記録（テキスト）と、1日の合計摂取カロリーを一覧で確認できます。写真は表示されません。</p>
-    <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/coach/meals">食事記録一覧を見る</a></p>
+    <p style="font-size:14px;">日付を選ぶと、その日の全選手の1日の合計摂取カロリーを一覧で確認できます。</p>
+    <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/coach/meals">摂取カロリー一覧を見る</a></p>
   </div>`;
 
   /* 全員へのコメント（一斉送信。2026-11-29 本人指示で追加）。
@@ -6409,32 +6410,25 @@ async function coachPage(env, team, notice = "", opts = {}) {
   return layout({ title: "指導者画面", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
 }
 
-/* 指導者画面の「食事記録一覧」（2026-12-03 本人確認・了承済みで追加し、同日に本人の
-   追加指示で「日付を選ぶと、その日の全選手分がリストで見られる」形に作り替えた。
-   神戸国際の指導者からの要望）。コンディショニング・測定記録とは別枠の専用ページで、
-   上で日付を選ぶ（初期表示は当日）と、その日の全選手の食事記録（テキストだけ：
-   区分・メモ。写真は出さない）と、その日の合計摂取カロリーが、名簿順のリストで
-   そのままスクロールして見られる（選手を選んで開く必要はない）。カロリー未入力の
-   選手は「未入力」、その日に食事記録もカロリーも無い選手も一覧に出して
-   「この日の記録はありません」と分かる表示にする。見られるのは自チームの選手だけで、
-   ルート側で hasCoachAccess を必須にする */
+/* 指導者画面の「摂取カロリー一覧」（2026-12-03 本人確認・了承済み。当初は食事記録の
+   テキストも含む「食事記録一覧」として作ったが、指導者の要望は「合計の摂取カロリー
+   だけ」で食事記録の内容は指導者画面には不要、と本人から訂正があり、確認のうえ
+   カロリーだけの表示に直した）。コンディショニング・測定記録とは別枠の専用ページで、
+   上で日付を選ぶ（初期表示は当日）と、その日の全選手の「1日の合計摂取カロリー」
+   だけが、名簿順のリストでそのままスクロールして見られる（選手を選んで開く必要は
+   ない）。カロリー未入力の選手は「未入力」と分かる表示にする。食事記録（区分・メモ・
+   写真）はこの一覧には一切出さない。見られるのは自チームの選手だけで、ルート側で
+   hasCoachAccess を必須にする */
 async function coachMealsPage(env, team, dateParam) {
   const rawDate = String(dateParam || "").trim();
   const date = validLogDate(rawDate) ? rawDate : todayJst();
   const membersRes = await env.DB.prepare("SELECT * FROM members WHERE team_id = ? AND COALESCE(active, 1) = 1 ORDER BY sort ASC, id ASC").bind(team.id).all();
   const members = sortMembersByRosterOrder(membersRes.results || []);
   let body = `<p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>`;
-  body += `<h2>食事記録一覧</h2>`;
+  body += `<h2>摂取カロリー一覧</h2>`;
   if (!members.length) {
     body += `<div class="card"><p style="font-size:14px;">まだ登録した選手はいません。</p></div>`;
-    return layout({ title: "食事記録一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
-  }
-  const logsRes = await env.DB.prepare("SELECT * FROM meal_logs WHERE team_id = ? AND log_date = ? ORDER BY id ASC").bind(team.id, date).all();
-  const logsByMember = new Map();
-  for (const l of logsRes.results || []) {
-    const mid = Number(l.member_id);
-    if (!logsByMember.has(mid)) logsByMember.set(mid, []);
-    logsByMember.get(mid).push(l);
+    return layout({ title: "摂取カロリー一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
   }
   const calRes = await env.DB.prepare("SELECT member_id, calories FROM meal_calories WHERE team_id = ? AND log_date = ?").bind(team.id, date).all();
   const calByMember = new Map();
@@ -6446,43 +6440,24 @@ async function coachMealsPage(env, team, dateParam) {
   const wd = WEEKDAY_JA[new Date(`${date}T00:00:00Z`).getUTCDay()];
   const memberBlocks = members.map((m) => {
     const mid = Number(m.id);
-    const dayLogs = [...(logsByMember.get(mid) || [])].sort((a, b) => mealTypeOrder(a.meal_type) - mealTypeOrder(b.meal_type) || Number(a.id) - Number(b.id));
     const calText = calByMember.has(mid) ? `${calByMember.get(mid).toLocaleString("ja-JP")} kcal` : null;
-    const calLine = `<div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>`;
-    let entries = "";
-    if (dayLogs.length) {
-      entries = dayLogs.map((l) => {
-        const memo = String(l.memo || "").trim()
-          ? `<p style="font-size:14px;white-space:pre-wrap;margin-top:2px;">${esc(l.memo)}</p>`
-          : `<p style="font-size:14px;margin-top:2px;color:var(--muted,#8a7f72);">（メモなし）</p>`;
-        return `<div style="padding:8px 0;border-top:1px solid #f0e4d3;">
-            <span style="display:inline-block;background:var(--orange-light,#FDEBD3);border:1px solid var(--orange);border-radius:999px;padding:1px 10px;font-size:13px;font-weight:800;">${esc(mealTypeLabel(l.meal_type))}</span>
-            ${memo}
-          </div>`;
-      }).join("");
-    } else if (calText) {
-      entries = `<p style="font-size:14px;margin-top:6px;color:var(--muted,#8a7f72);">食事の記録（テキスト）はありません。</p>`;
-    } else {
-      entries = `<p style="font-size:14px;margin-top:6px;color:var(--muted,#8a7f72);">この日の記録はありません。</p>`;
-    }
-    return `<div style="margin-top:16px;padding-top:12px;border-top:2px solid #f0e4d3;">
+    return `<div style="margin-top:12px;padding-top:10px;border-top:2px solid #f0e4d3;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;">
       <div style="font-weight:800;font-size:15.5px;">${esc(m.name)}${gradeOf(m) !== null ? `（${gradeOf(m)}年）` : ""}</div>
-      ${calLine}
-      ${entries}
+      <div style="font-size:15px;">${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>
     </div>`;
   }).join("");
   body += `
   <div class="card">
-    <p class="note" style="margin:0 0 10px;">日付を選ぶと、その日の全選手の食事記録（テキストのみ）と、1日の合計摂取カロリーが一覧で見られます。写真は表示されません。</p>
+    <p class="note" style="margin:0 0 10px;">日付を選ぶと、その日の全選手の1日の合計摂取カロリーが一覧で見られます。</p>
     <form method="GET" action="${base}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <input type="date" name="date" value="${esc(date)}" required style="font-size:15px;padding:6px 8px;">
-      <button class="btn orange" type="submit">この日の記録を見る</button>
+      <button class="btn orange" type="submit">この日のカロリーを見る</button>
     </form>
     <p style="margin-top:10px;font-size:14px;"><a href="${base}?date=${prevDate}">← 前の日</a>　<a href="${base}?date=${nextDate}">次の日 →</a>${date !== today ? `　<a href="${base}">今日に戻る</a>` : ""}</p>
-    <h3 style="margin-top:16px;">${fmtLogDate(date)}（${wd}）の食事記録</h3>
+    <h3 style="margin-top:16px;">${fmtLogDate(date)}（${wd}）の合計摂取カロリー</h3>
     ${memberBlocks}
   </div>`;
-  return layout({ title: "食事記録一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
+  return layout({ title: "摂取カロリー一覧", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
 }
 
 /* ===== 指導者向けCSVダウンロード（自チーム分のみ。ルート側で hasCoachAccess を必須にする） =====
@@ -6791,9 +6766,10 @@ async function handleTeam(env, request, url, path) {
     return html(await coachPage(env, team, url.searchParams.get("msg") || "", { canBroadcast }));
   }
 
-  /* 食事記録一覧（指導者画面の別枠。2026-12-03 本人確認・了承済みで追加し、
-     同日に日付選択＋全選手リスト形式へ作り替え）。指導者コードで入った指導者・
-     管理者のみ。自チームの選手だけが見られる */
+  /* 摂取カロリー一覧（指導者画面の別枠。2026-12-03 本人確認・了承済みで追加し、
+     同日に日付選択＋全選手リスト形式へ作り替え、さらに指導者の要望に合わせて
+     合計摂取カロリーだけの表示に修正）。指導者コードで入った指導者・管理者のみ。
+     自チームの選手だけが見られる */
   if (rest === "/coach/meals" && method === "GET") {
     if (!(await hasCoachAccess(env, request, team))) return redirect(`/t/${team.slug}/coach-login`);
     return html(await coachMealsPage(env, team, url.searchParams.get("date") || ""));
