@@ -3612,7 +3612,7 @@ function coachLoginPage(team, error = "") {
       <input name="coach_code" type="text" required autocomplete="current-password">
       <button class="btn" type="submit">指導者として入る</button>
     </form>
-    <p class="note">指導者として入ると、指導者画面（チームのまとめ）と、全選手の個人ページを「閲覧専用」で見られます。入力や編集はできません。見られるのは、このチームの情報だけです。</p>
+    <p class="note">指導者として入ると、指導者画面（チームのまとめ）と、全選手の個人ページが見られます。測定値の入力・編集や選手情報の編集も、指導者画面から行えます。見られるのは、このチームの情報だけです。</p>
   </div>
   <p><a href="/t/${esc(team.slug)}">← チームページに戻る</a></p>`;
   return layout({ title: "指導者ログイン", headerSub: `${team.name}｜指導者の方専用`, body, badge: teamBadge(team) });
@@ -3687,7 +3687,7 @@ function goalSetLabel(ev) {
 
 /* 測定の入力フォーム（2026-11-23 の分離以降は測定値だけ）。
    目標の設定と前回目標の振り返りは、独立した目標フォーム（goalFormPage）へ移した */
-async function inputFormPage(env, team, member, error = "", idealVal = null) {
+async function inputFormPage(env, team, member, error = "", idealVal = null, coachInput = false) {
   const records = await memberRecords(env, member.id);
   /* 理想体重（目標体重）の初期表示：エラーで戻ってきたときは送信値、それ以外は保存済みの現在値。
      神戸国際専用版（2026-12-03 本人指示）：最初の測定の入力欄で理想体重を設定でき、
@@ -3701,8 +3701,9 @@ async function inputFormPage(env, team, member, error = "", idealVal = null) {
   <h2>第${nextRound}回 測定シート</h2>
   <div class="card">
     ${error ? `<div class="error">${esc(error)}</div>` : ""}
-    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/new">
+    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/${coachInput ? "coach-new" : "new"}">
       <p style="font-weight:800;">${esc(member.name)} さん</p>
+      ${coachInput ? `<p class="note" style="margin:0 0 6px;">指導者が、${esc(member.name)} さんの測定値を入力しています。登録すると、その選手の個人ページ・指導者画面・チーム平均に反映されます。</p>` : ""}
       <p class="note" style="margin:0 0 6px;">すべての項目は任意です。今回は数値だけ、という登録でも大丈夫です。</p>
       <label>今回の測定値（結果用紙を見ながら）</label>
       <p class="note" style="margin:0 0 6px;">測っていない項目は、空欄のままで大丈夫です。</p>
@@ -3748,11 +3749,69 @@ async function inputFormPage(env, team, member, error = "", idealVal = null) {
       <p class="note" style="margin-top:14px;">目標の設定・変更と、前回の目標の振り返りは、個人ページの「目標を設定・変更する」からいつでもできます（この入力とは別です）。</p>
       ${isStandaloneTeam(team) ? "" : `<p class="note" style="margin-top:14px;">もっと詳しく相談したい方は、個人ページ下部の<a href="/t/${esc(team.slug)}/member/${member.id}#eiyou-soudan">栄養相談（Zoom・有料）</a>をご利用ください。</p>`}
       <button class="btn" type="submit">この内容で登録する</button>
-      <p class="note">登録した内容は、あなたの個人ページに自動で反映されます。紙のシートは使いません。</p>
+      <p class="note">登録した内容は、${coachInput ? "選手" : "あなた"}の個人ページに自動で反映されます。紙のシートは使いません。</p>
     </form>
   </div>
   <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a></p>`;
   return layout({ title: `第${nextRound}回 測定シート`, headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
+}
+
+/* 測定記録の新規登録（POST の保存処理）。選手本人の入力（/new）と、指導者に
+   よる入力（/coach-new）で共用する。検証・保存の内容は両経路で完全に同じで、
+   違いは呼び出し側のガードと、エラー時に戻すフォームの向き（coachInput）だけ。
+   指導者による測定入力は 2026-12-03 に本人が内容を確認・了承して追加した
+   （すでに入っている記録の編集は、当初は選手本人のみだったが、同日の本人
+   追加指示で /coach-edit として指導者からもできるようにした） */
+async function createMeasurementRecord(env, team, member, request, coachInput) {
+  const f = await readForm(request);
+  /* 測定値6項目は任意（2026-11-10 ユーザー指示）。
+     空欄は未記録として NULL で保存し、入力がある項目だけ従来どおり範囲チェックする。
+     睡眠時間・疲労感は2026-11-17 に測定記録から外し、日々の「コンディショニング記録」
+     （conditioning_logs）に一本化したため、ここでは扱わない */
+  const weight = num(f.weight), muscle = num(f.muscle), fat = num(f.fat_pct), smr = num(f.smr_pct), ffmi = num(f.ffmi), height = num(f.height);
+  if (height !== null && (height < 80 || height > 230)) {
+    return html(await inputFormPage(env, team, member, "身長は80〜230cmの範囲で入力してください。", null, coachInput), 400);
+  }
+  /* 理想体重（目標体重）は任意（神戸国際専用版・2026-12-03 本人指示）：測定シートの欄に
+     入力があれば members.ideal_weight へ保存する。検証はプロフィール保存時と同じ
+     20〜200kg（小数第1位まで）。空欄は「変更しない」（プロフィール保存時の
+     「空欄＝未設定に戻す」とは扱いが違うため、フォームの注記でも明示している） */
+  const iwRawNew = String(f.ideal_weight || "").trim();
+  let idealWeightToSave = null;
+  if (iwRawNew !== "") {
+    idealWeightToSave = num(iwRawNew);
+    if (idealWeightToSave === null || idealWeightToSave < 20 || idealWeightToSave > 200) {
+      return html(await inputFormPage(env, team, member, "理想体重は20〜200kgの範囲で入力してください。", iwRawNew, coachInput), 400);
+    }
+    idealWeightToSave = Math.round(idealWeightToSave * 10) / 10;
+  }
+  const records = await memberRecords(env, member.id);
+  /* 回番号は最大＋1で採番（削除による欠番があっても UNIQUE(member_id, round) と衝突しない） */
+  const round = records.length ? Math.max(...records.map((r) => Number(r.round) || 0)) + 1 : 1;
+  /* 記録の項目はすべて任意（2026-11-17 ユーザー指示「数値だけ入力するときもある」）。
+     極端には全項目が空でも回の登録自体はできる。
+     目標・振り返りは 2026-11-23 の分離以降このフォームでは扱わないため、
+     目標まわりの列は空（既定値）で登録する。目標は goals テーブルで独立に管理する。
+     メモ欄もフォームから外してある（2026-11-14 ユーザー指示）。新規の回はメモなしで登録し、
+     メモは独立機能（memos テーブル）からのみ書く。lecture_note 列は過去データ用に残す */
+  const insRec = await env.DB.prepare(
+    `INSERT INTO records (team_id, member_id, round, weight, muscle, fat_pct, smr_pct, ffmi, height, prev_rating, prev_effort,
+                          body_goal_type, body_goal_value, action_goals, action_free, aspiration, consult, lecture_note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    team.id, member.id, round, weight, muscle, fat, smr, ffmi, height, null,
+    "", "", "",
+    JSON.stringify([]), "",
+    "", "",
+    "", nowIso()
+  ).run();
+  /* チーム共通の追加項目の値もあわせて保存する（2026-11-27。空欄の項目は未記録） */
+  await saveRecordValues(env, team, member.id, insRec.meta.last_row_id, f);
+  /* 理想体重が入力されていれば、選手の理想体重として保存する（神戸国際専用版） */
+  if (idealWeightToSave !== null) {
+    await env.DB.prepare("UPDATE members SET ideal_weight = ? WHERE id = ?").bind(idealWeightToSave, member.id).run();
+  }
+  return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent(`${fmtDateR(nowIso())}の記録を登録しました`)}`);
 }
 
 /* 過去の記録の編集（選手本人のみ。2026-11-09 ユーザー指示「一回間違えた時に変えられないと困る」）。
@@ -3776,7 +3835,7 @@ function formValuesFromForm(f) {
   };
 }
 
-async function editFormPage(env, team, member, record, error = "", vals = null, customVals = null) {
+async function editFormPage(env, team, member, record, error = "", vals = null, customVals = null, coachEdit = false) {
   const v = vals || formValuesFromRecord(record);
   /* チーム共通の追加項目も、固定項目と同じくこのフォームで直せる（2026-11-27）。
      初期値は record_values の保存値。エラーで戻ってきたときは customVals（送信値）を優先する */
@@ -3790,8 +3849,9 @@ async function editFormPage(env, team, member, record, error = "", vals = null, 
   <h2>${fmtDateR(record.created_at)}の記録を編集</h2>
   <div class="card">
     ${error ? `<div class="error">${esc(error)}</div>` : ""}
-    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/edit/${record.id}">
+    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/${coachEdit ? "coach-edit" : "edit"}/${record.id}">
       <p style="font-weight:800;">${esc(member.name)} さん</p>
+      ${coachEdit ? `<p class="note" style="margin:0 0 6px;">指導者が、${esc(member.name)} さんの測定記録を編集しています。保存すると、その選手の個人ページ・指導者画面・チーム平均に反映されます。</p>` : ""}
       <p class="note" style="margin:0 0 6px;">すべての項目は任意です。空欄にした項目は未記録になります。</p>
       <label>この回の測定値（結果用紙を見ながら）</label>
       <p class="note" style="margin:0 0 6px;">測っていない項目は、空欄のままで大丈夫です。</p>
@@ -3806,21 +3866,61 @@ async function editFormPage(env, team, member, record, error = "", vals = null, 
         <div><input name="ffmi" type="number" step="0.1" min="0" placeholder="FFMI" value="${esc(v.ffmi)}"></div>
       </div>
       ${measureItemInputsHtml(measureItems, cv)}
-      <p class="note" style="margin-top:14px;">ここで直せるのは測定値だけです。目標の設定・変更は、個人ページの「目標を設定・変更する」から行ってください（この保存では目標は変わりません）。</p>
+      <p class="note" style="margin-top:14px;">ここで直せるのは測定値だけです。${coachEdit ? "目標の設定・変更は選手本人が行います" : "目標の設定・変更は、個人ページの「目標を設定・変更する」から行ってください"}（この保存では目標は変わりません）。</p>
       ${isStandaloneTeam(team) ? "" : `<p class="note" style="margin-top:14px;">もっと詳しく相談したい方は、個人ページ下部の<a href="/t/${esc(team.slug)}/member/${member.id}#eiyou-soudan">栄養相談（Zoom・有料）</a>をご利用ください。</p>`}
       <button class="btn" type="submit">この内容で保存する</button>
       <p class="note">保存すると、${fmtDateR(record.created_at)}の記録は新しい内容に書き換わります。</p>
     </form>
   </div>
-  <div class="card" style="margin-top:14px;">
+  ${coachEdit ? "" : `<div class="card" style="margin-top:14px;">
     <p style="font-size:14px;font-weight:800;">この回を削除する</p>
     <p class="note">削除すると、この回の測定値・目標・振り返りは元に戻せません。残りの回の番号は振り直さず、欠番のままになります。</p>
     <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/delete/${record.id}" onsubmit="return confirm('${fmtDateR(record.created_at)}の記録を削除しますか？元に戻せません。');" style="margin-top:8px;">
       <button class="btn" type="submit" style="background:#fff;color:#B3261E;border:1px solid #B3261E;">この回を削除する</button>
     </form>
-  </div>
+  </div>`}
   <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a></p>`;
   return layout({ title: `${fmtDateR(record.created_at)}の記録を編集`, headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
+}
+
+/* 測定記録の編集（POST の保存処理）。選手本人の編集（/edit）と、指導者に
+   よる編集（/coach-edit）で共用する。検証・保存の内容は両経路で完全に同じで、
+   違いは呼び出し側のガードと、エラー時に戻すフォームの向き（coachEdit）だけ。
+   指導者による測定記録の編集は 2026-12-03 に本人が追加指示した（記録の削除は
+   従来どおり選手本人のみで、指導者用フォームには削除の導線を出さない） */
+async function updateMeasurementRecord(env, team, member, record, request, coachEdit) {
+  const f = await readForm(request);
+  const vals = formValuesFromForm(f);
+  /* 測定値6項目は任意（新規入力と同じ扱い）。空欄は未記録として NULL で保存する。
+     睡眠時間・疲労感はコンディショニング記録へ一本化したため、ここでは扱わない。
+     records 側に残っている過去の値（移行元）も、UPDATE の対象に含めずそのまま保持する */
+  const weight = num(f.weight), muscle = num(f.muscle), fat = num(f.fat_pct), smr = num(f.smr_pct), ffmi = num(f.ffmi), height = num(f.height);
+  if (height !== null && (height < 80 || height > 230)) {
+    /* エラーで戻すときは、追加項目の送信値もそのまま表示し直す（入力が消えないように） */
+    const customVals = new Map();
+    for (const it of await teamMeasureItems(env, team.id)) {
+      const s = String(f[`mval_${it.id}`] ?? "");
+      if (s !== "") customVals.set(Number(it.id), s);
+    }
+    return html(await editFormPage(env, team, member, record, "身長は80〜230cmの範囲で入力してください。", vals, customVals, coachEdit), 400);
+  }
+  /* 記録の項目はすべて任意（新規入力と同じ扱い。2026-11-17）。
+     空欄にした測定値は未記録（NULL）に戻る。
+     2026-11-23 の目標分離以降、編集は測定値だけを対象にし、目標まわりの列
+     （prev_rating／prev_effort／body_goal_type／body_goal_value／action_goals／
+     action_free／aspiration）には一切触らない。改修前にその回へ保存された
+     目標・振り返りはそのまま残り、測定の編集で目標が変わることはない。
+     lecture_note・consult も従来どおり UPDATE 対象から外して過去データを保持する */
+  await env.DB.prepare(
+    `UPDATE records SET weight = ?, muscle = ?, fat_pct = ?, smr_pct = ?, ffmi = ?, height = ?
+     WHERE id = ? AND member_id = ?`
+  ).bind(
+    weight, muscle, fat, smr, ffmi, height,
+    record.id, member.id
+  ).run();
+  /* チーム共通の追加項目の値もあわせて保存し直す（2026-11-27。空欄にした項目は未記録に戻る） */
+  await saveRecordValues(env, team, member.id, record.id, f);
+  return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent(`${fmtDateR(record.created_at)}の記録を修正しました`)}`);
 }
 
 /* 目標の設定・変更フォーム（2026-11-23 ユーザー指示で測定入力から分離）。
@@ -5532,6 +5632,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
           <div class="tl-date">${esc(it.label)}</div>
           <p style="font-size:14px;">${esc(it.body)}</p>
           ${ownView && it.kind === "round" ? `<p style="font-size:13px;margin-top:4px;"><a href="${memberBase}/edit/${it.recordId}">この回を編集する</a></p>` : ""}
+          ${coachView && it.kind === "round" ? `<p style="font-size:13px;margin-top:4px;"><a href="${memberBase}/coach-edit/${it.recordId}">この回を編集する</a></p>` : ""}
           ${ownView && it.kind === "free" ? `<p style="font-size:13px;margin-top:4px;"><a href="${memberBase}/memo/${it.memoId}/edit">編集する</a>　<form method="POST" action="${memberBase}/memo/${it.memoId}/delete" onsubmit="return confirm('このメモを削除しますか？');" style="display:inline;"><button type="submit" style="background:none;border:none;color:#B3261E;font:inherit;font-size:13px;cursor:pointer;padding:0;">削除する</button></form></p>` : ""}
         </div>`).join("")}
       </div>` : (ownView
@@ -5576,6 +5677,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
           ${e.effort ? `<p style="font-size:14px;">工夫したこと：「${esc(e.effort)}」</p>` : ""}
           ${e.goal ? `<p style="font-size:14px;">${esc(e.goal)}</p>` : ""}
           ${ownView && e.kind === "record" ? `<p style="font-size:13px;margin-top:6px;"><a href="/t/${esc(team.slug)}/member/${member.id}/edit/${e.rec.id}">この回を編集する</a>　<form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/delete/${e.rec.id}" onsubmit="return confirm('${fmtDateR(e.at)}の記録を削除しますか？元に戻せません。');" style="display:inline;"><button type="submit" style="background:none;border:none;color:#B3261E;font:inherit;font-size:13px;cursor:pointer;padding:0;">削除する</button></form></p>` : ""}
+          ${coachView && e.kind === "record" ? `<p style="font-size:13px;margin-top:6px;"><a href="/t/${esc(team.slug)}/member/${member.id}/coach-edit/${e.rec.id}">この回を編集する</a></p>` : ""}
         </div>`).join("")}
       </div>` : ""}
       <p class="note">目標の設定・振り返りは、測定の入力とは別に、このページからいつでも行えます。</p>`);
@@ -5586,15 +5688,15 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
   let body = "";
   if (notice) body += `<div class="ok">${esc(notice)}</div>`;
   if (coachView) {
-    body += `<div class="ok">指導者として閲覧しています。選手本人に見えている内容を、そのまま表示しています。測定などの記録の入力・編集はできません。</div>
+    body += `<div class="ok">指導者として閲覧しています。選手本人に見えている内容を、そのまま表示しています。測定値の入力と、すでに入っている記録の編集ができます。</div>
     <p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>
     <div class="card" style="margin-bottom:14px;padding:12px 14px;">
       ${facePhotoBlock}
       <p style="font-size:13px;">パスワード（指導者だけに表示）：${hasCustomPin(member) ? `<b>${esc(member.pw_plain || "")}</b>（自分の好きな数字）` : "電話番号がパスワードです"}</p>
       <p style="font-size:13px;margin-top:6px;">プロフィール：${hasProfile(member) ? `<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）` : "未登録（生年月日・性別）"}／競技：${memberSportEntry(member) ? `<b>${esc(memberSportLabel(member))}</b>` : "未選択（チームの設定で計算）"}／理想体重：${idealWeightOf(member) !== null ? `<b>${fmt1(idealWeightOf(member))}kg</b>` : "未設定"}／学年：${gradeOf(member) !== null ? `<b>${gradeOf(member)}年</b>` : "未設定"}</p>
       <p class="note" style="margin-top:4px;">本人がパスワードを忘れたときは、この数字を本人に伝えてください。プロフィールは「目安の摂取カロリー」の計算に使います。この表示は、選手本人の画面には出ません。</p>
-      <p style="font-size:13px;margin-top:10px;"><a href="/t/${esc(team.slug)}/member/${member.id}/coach-profile">選手情報を編集する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-delete" style="color:#B3261E;">この選手を削除する</a></p>
-      <p class="note" style="margin-top:4px;">選手情報（名前・プロフィール）の編集と選手の削除は、指導者だけが行えます。測定記録の編集は、従来どおり選手本人だけが行えます。</p>
+      <p style="font-size:13px;margin-top:10px;"><a href="/t/${esc(team.slug)}/member/${member.id}/coach-new">測定を入力する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-profile">選手情報を編集する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-delete" style="color:#B3261E;">この選手を削除する</a></p>
+      <p class="note" style="margin-top:4px;">測定値の入力と編集、選手情報（名前・プロフィール）の編集、選手の削除は、指導者だけが行えます。測定記録の削除は、選手本人だけが行えます。</p>
     </div>`;
   }
   if (ownView) {
@@ -5612,7 +5714,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
     <h2>まだ記録がありません</h2>
     <div class="card">
       <p style="font-size:14px;">測定会で最初の記録を入力すると、ここにあなたの測定結果と目標が表示されます。</p>
-      ${coachView ? "" : `<a class="btn" href="/t/${esc(team.slug)}/member/${member.id}/new">第1回の記録を入力する</a>`}
+      ${coachView ? `<a class="btn" href="/t/${esc(team.slug)}/member/${member.id}/coach-new">第1回の記録を入力する</a>` : `<a class="btn" href="/t/${esc(team.slug)}/member/${member.id}/new">第1回の記録を入力する</a>`}
     </div>
     ${targetCalorieHtml()}
     ${goalAcc}${notesAcc}`;
@@ -5803,7 +5905,9 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
        神戸国際専用版（2026-12-03 本人指示「測定記録の編集をできるようにしてほしい」）：
        推移表のいちばん下に、本人ビューでのみ各回の「編集する」リンクの行を足し、
        測定記録の場所からそのまま編集へ進めるようにした（従来は目標履歴・メモ履歴の
-       中にしか編集リンクがなく、見つけにくかった）。指導者ビューは閲覧のみのまま */
+       中にしか編集リンクがなく、見つけにくかった）。
+       2026-12-03 の本人追加指示で、指導者ビューにも同じ場所へ「編集する」リンクの
+       行（coach-edit 行き）を足した（記録の削除は指導者ビューには出さない） */
     const recDateCounts = sameDateCounts(records);
     body += accSection("sec-chart", "測定の推移", { cnt: `${records.length}回分`, hint: "グラフ＋数値表", open: true }, `
       ${chartSection(records, measureItems, valuesByRecord)}
@@ -5818,9 +5922,11 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
         <tr><td>FFMI</td>${records.map((r) => `<td>${fmt1(r.ffmi)}</td>`).join("")}</tr>
         ${measureItems.map((it) => `<tr><td>${esc(it.name)}${it.unit ? `（${esc(it.unit)}）` : ""}</td>${records.map((r) => { const vm = valuesByRecord.get(Number(r.id)); return `<td>${vm && vm.has(Number(it.id)) ? fmt1(vm.get(Number(it.id))) : "—"}</td>`; }).join("")}</tr>`).join("")}
         ${ownView ? `<tr><td>編集</td>${records.map((r) => `<td><a href="${memberBase}/edit/${r.id}">編集する</a></td>`).join("")}</tr>` : ""}
+        ${coachView ? `<tr><td>編集</td>${records.map((r) => `<td><a href="${memberBase}/coach-edit/${r.id}">編集する</a></td>`).join("")}</tr>` : ""}
       </table>
       <p class="note">除脂肪量は、体重と体脂肪率から自動で計算しています（入力する項目ではありません）。</p>
-      ${ownView ? `<p class="note">入力を間違えたときは、その回の「編集する」から直せます（この表のいちばん下の行です）。</p>` : ""}`);
+      ${ownView ? `<p class="note">入力を間違えたときは、その回の「編集する」から直せます（この表のいちばん下の行です）。</p>` : ""}
+      ${coachView ? `<p class="note">入力を間違えたときは、その回の「編集する」から直せます（この表のいちばん下の行です）。</p>` : ""}`);
     body += goalAcc;
     body += notesAcc;
   }
@@ -5990,9 +6096,10 @@ async function coachPage(env, team, notice = "", opts = {}) {
       const cl = latestCondByMember.get(mid);
       const fl = condFlags(cl, recentCondByMember.get(mid));
       const nameCell = `${faceThumbHtml(team, m, photoMap.has(mid))}<a class="coach-name" href="/t/${esc(team.slug)}/member/${m.id}">${esc(m.name)}</a>${fl.alert ? `<span class="alert-mark" title="コンディショニングに注意が必要な状態です"> ⚠</span>` : ""}${gradeOf(m) !== null ? `<span class="rec-meta">${gradeOf(m)}年</span>` : ""}`;
-      /* 選手情報の編集・選手の削除への入り口（2026-12-03 本人指示で追加）。
+      /* 測定値の入力・選手情報の編集・選手の削除への入り口（測定入力は
+         2026-12-03 本人確認・了承済みで追加、編集・削除は同日本人指示で追加）。
          実際の可否はルート側で hasCoachAccess により再ガードする */
-      const opsLinks = `<div style="margin-top:3px;font-size:12px;"><a href="/t/${esc(team.slug)}/member/${m.id}/coach-profile">選手情報を編集</a>　<a href="/t/${esc(team.slug)}/member/${m.id}/coach-delete" style="color:#B3261E;">削除</a></div>`;
+      const opsLinks = `<div style="margin-top:3px;font-size:12px;"><a href="/t/${esc(team.slug)}/member/${m.id}/coach-new">測定を入力</a>　<a href="/t/${esc(team.slug)}/member/${m.id}/coach-profile">選手情報を編集</a>　<a href="/t/${esc(team.slug)}/member/${m.id}/coach-delete" style="color:#B3261E;">削除</a></div>`;
       const sleepCell = `<td${fl.sleepAlert ? ` class="cell-alert"` : ""}>${cl ? fmt1(cl.sleep_hours) : "—"}</td>`;
       const fatigueCell = `<td${fl.fatigueAlert ? ` class="cell-alert"` : ""}>${cl ? fmtFatigue(cl.fatigue) : "—"}</td>`;
       const painCell = `<td${fl.painAlert ? ` class="cell-alert"` : ""}>${cl ? fmtFatigue(cl.pain) : "—"}</td>`;
@@ -6026,7 +6133,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
     const avgRowHtml = cur.length ? `<tr class="avg-row"><td>チーム平均<span class="rec-meta">各選手の項目ごとの最新値の平均</span></td><td>${avgItemText("height")}</td><td>${avgItemText("weight")}</td><td>${avgItemText("muscle")}</td><td>${avgItemText("fat_pct")}</td><td>${avgItemText("ffm")}</td><td>${avgItemText("smr_pct")}</td><td>${avgItemText("ffmi")}</td><td>${avgText(condLatestList, "sleep_hours")}</td><td>${avgText(condLatestList, "fatigue")}</td><td>${avgText(condLatestList, "pain")}</td><td>—</td></tr>` : "";
     body += `
     <div class="card" style="padding:14px;">
-      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。測定などの入力・編集はできません。選手情報の編集と選手の削除は、名前の下のリンクから行えます。</p>
+      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。測定値の入力、選手情報の編集、選手の削除は、名前の下のリンクから行えます。すでに入っている測定記録の編集は、選手の個人ページから行えます。</p>
       ${attentionCount ? `<p class="attention-line">⚠ 注意したい選手 ${attentionCount}名（疲労感・体の痛みが高い、または睡眠が短い選手がいます）</p>` : ""}
       <div class="tbl-scroll">
         <table class="coach-list">
@@ -6613,7 +6720,7 @@ async function handleTeam(env, request, url, path) {
      理想体重）を変更できる。ガードは hasCoachAccess（そのチームの指導者
      セッション、または管理者）で、対象は getMember で自チームの選手に限定する。
      選手本人は従来のプロフィール設定（/profile）を使う（このルートでは変更
-     させない）。測定記録の編集は従来どおり本人のみで、ここでは広げない */
+     させない）。測定記録の編集は /coach-edit で扱い、ここでは広げない */
   const cpm = rest.match(/^\/member\/(\d+)\/coach-profile$/);
   if (cpm) {
     const member = await getMember(env, team.id, Number(cpm[1]));
@@ -6699,6 +6806,26 @@ async function handleTeam(env, request, url, path) {
     }
   }
 
+  /* 指導者による測定値の入力（2026-12-03 本人確認・了承済みで追加）。
+     指導者画面から、自チームの選手の測定値を新規入力できるようにする（従来は
+     入口自体が無く、入力は選手本人だけだった）。フォームと保存処理は本人の
+     入力（/new）と共用（createMeasurementRecord）で、検証・保存内容は完全に
+     同じ。ガードは選手情報の編集・削除と同じ hasCoachAccess＋自チーム限定。
+     すでに入っている記録の「編集」は /coach-edit で扱い、ここでは広げない */
+  const cnm = rest.match(/^\/member\/(\d+)\/coach-new$/);
+  if (cnm) {
+    const member = await getMember(env, team.id, Number(cnm[1]));
+    if (!member) return html("Not found", 404);
+    if (Number(member.active ?? 1) === 0 && !adminFlag) return html(memberDisabledPage(team), 404);
+    if (!(await hasCoachAccess(env, request, team))) {
+      if (ownMemberId && ownMemberId !== Number(member.id)) return html(memberForbiddenPage(team, ownMemberId), 403);
+      if (ownMemberId) return redirect(`/t/${team.slug}/member/${member.id}`);
+      return redirect(`/t/${team.slug}/coach-login`);
+    }
+    if (method === "GET") return html(await inputFormPage(env, team, member, "", null, true));
+    if (method === "POST") return createMeasurementRecord(env, team, member, request, true);
+  }
+
   /* 個人ページ */
   const mm = rest.match(/^\/member\/(\d+)$/);
   if (mm && method === "GET") {
@@ -6734,57 +6861,7 @@ async function handleTeam(env, request, url, path) {
       return redirect(`/t/${team.slug}/member/${member.id}`);
     }
     if (method === "GET") return html(await inputFormPage(env, team, member));
-    if (method === "POST") {
-      const f = await readForm(request);
-      /* 測定値6項目は任意（2026-11-10 ユーザー指示）。
-         空欄は未記録として NULL で保存し、入力がある項目だけ従来どおり範囲チェックする。
-         睡眠時間・疲労感は2026-11-17 に測定記録から外し、日々の「コンディショニング記録」
-         （conditioning_logs）に一本化したため、ここでは扱わない */
-      const weight = num(f.weight), muscle = num(f.muscle), fat = num(f.fat_pct), smr = num(f.smr_pct), ffmi = num(f.ffmi), height = num(f.height);
-      if (height !== null && (height < 80 || height > 230)) {
-        return html(await inputFormPage(env, team, member, "身長は80〜230cmの範囲で入力してください。"), 400);
-      }
-      /* 理想体重（目標体重）は任意（神戸国際専用版・2026-12-03 本人指示）：測定シートの欄に
-         入力があれば members.ideal_weight へ保存する。検証はプロフィール保存時と同じ
-         20〜200kg（小数第1位まで）。空欄は「変更しない」（プロフィール保存時の
-         「空欄＝未設定に戻す」とは扱いが違うため、フォームの注記でも明示している） */
-      const iwRawNew = String(f.ideal_weight || "").trim();
-      let idealWeightToSave = null;
-      if (iwRawNew !== "") {
-        idealWeightToSave = num(iwRawNew);
-        if (idealWeightToSave === null || idealWeightToSave < 20 || idealWeightToSave > 200) {
-          return html(await inputFormPage(env, team, member, "理想体重は20〜200kgの範囲で入力してください。", iwRawNew), 400);
-        }
-        idealWeightToSave = Math.round(idealWeightToSave * 10) / 10;
-      }
-      const records = await memberRecords(env, member.id);
-      /* 回番号は最大＋1で採番（削除による欠番があっても UNIQUE(member_id, round) と衝突しない） */
-      const round = records.length ? Math.max(...records.map((r) => Number(r.round) || 0)) + 1 : 1;
-      /* 記録の項目はすべて任意（2026-11-17 ユーザー指示「数値だけ入力するときもある」）。
-         極端には全項目が空でも回の登録自体はできる。
-         目標・振り返りは 2026-11-23 の分離以降このフォームでは扱わないため、
-         目標まわりの列は空（既定値）で登録する。目標は goals テーブルで独立に管理する。
-         メモ欄もフォームから外してある（2026-11-14 ユーザー指示）。新規の回はメモなしで登録し、
-         メモは独立機能（memos テーブル）からのみ書く。lecture_note 列は過去データ用に残す */
-      const insRec = await env.DB.prepare(
-        `INSERT INTO records (team_id, member_id, round, weight, muscle, fat_pct, smr_pct, ffmi, height, prev_rating, prev_effort,
-                              body_goal_type, body_goal_value, action_goals, action_free, aspiration, consult, lecture_note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        team.id, member.id, round, weight, muscle, fat, smr, ffmi, height, null,
-        "", "", "",
-        JSON.stringify([]), "",
-        "", "",
-        "", nowIso()
-      ).run();
-      /* チーム共通の追加項目の値もあわせて保存する（2026-11-27。空欄の項目は未記録） */
-      await saveRecordValues(env, team, member.id, insRec.meta.last_row_id, f);
-      /* 理想体重が入力されていれば、選手の理想体重として保存する（神戸国際専用版） */
-      if (idealWeightToSave !== null) {
-        await env.DB.prepare("UPDATE members SET ideal_weight = ? WHERE id = ?").bind(idealWeightToSave, member.id).run();
-      }
-      return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent(`${fmtDateR(nowIso())}の記録を登録しました`)}`);
-    }
+    if (method === "POST") return createMeasurementRecord(env, team, member, request, false);
   }
 
   /* 目標の設定・変更（2026-11-23 の分離で新設。測定の入力とは独立に、
@@ -6853,40 +6930,30 @@ async function handleTeam(env, request, url, path) {
     const record = await getRecord(env, member.id, Number(em[2]));
     if (!record) return html("Not found", 404);
     if (method === "GET") return html(await editFormPage(env, team, member, record));
-    if (method === "POST") {
-      const f = await readForm(request);
-      const vals = formValuesFromForm(f);
-      /* 測定値6項目は任意（新規入力と同じ扱い）。空欄は未記録として NULL で保存する。
-         睡眠時間・疲労感はコンディショニング記録へ一本化したため、ここでは扱わない。
-         records 側に残っている過去の値（移行元）も、UPDATE の対象に含めずそのまま保持する */
-      const weight = num(f.weight), muscle = num(f.muscle), fat = num(f.fat_pct), smr = num(f.smr_pct), ffmi = num(f.ffmi), height = num(f.height);
-      if (height !== null && (height < 80 || height > 230)) {
-        /* エラーで戻すときは、追加項目の送信値もそのまま表示し直す（入力が消えないように） */
-        const customVals = new Map();
-        for (const it of await teamMeasureItems(env, team.id)) {
-          const s = String(f[`mval_${it.id}`] ?? "");
-          if (s !== "") customVals.set(Number(it.id), s);
-        }
-        return html(await editFormPage(env, team, member, record, "身長は80〜230cmの範囲で入力してください。", vals, customVals), 400);
-      }
-      /* 記録の項目はすべて任意（新規入力と同じ扱い。2026-11-17）。
-         空欄にした測定値は未記録（NULL）に戻る。
-         2026-11-23 の目標分離以降、編集は測定値だけを対象にし、目標まわりの列
-         （prev_rating／prev_effort／body_goal_type／body_goal_value／action_goals／
-         action_free／aspiration）には一切触らない。改修前にその回へ保存された
-         目標・振り返りはそのまま残り、測定の編集で目標が変わることはない。
-         lecture_note・consult も従来どおり UPDATE 対象から外して過去データを保持する */
-      await env.DB.prepare(
-        `UPDATE records SET weight = ?, muscle = ?, fat_pct = ?, smr_pct = ?, ffmi = ?, height = ?
-         WHERE id = ? AND member_id = ?`
-      ).bind(
-        weight, muscle, fat, smr, ffmi, height,
-        record.id, member.id
-      ).run();
-      /* チーム共通の追加項目の値もあわせて保存し直す（2026-11-27。空欄にした項目は未記録に戻る） */
-      await saveRecordValues(env, team, member.id, record.id, f);
-      return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent(`${fmtDateR(record.created_at)}の記録を修正しました`)}`);
+    if (method === "POST") return updateMeasurementRecord(env, team, member, record, request, false);
+  }
+
+  /* 指導者による測定記録の編集（2026-12-03 本人追加指示）。
+     指導者ビューの個人ページ（測定の推移・履歴）から、自チームの選手の既存の
+     測定記録を編集できるようにする。フォームと保存処理は本人の編集（/edit）と
+     共用（updateMeasurementRecord）で、検証・保存内容は完全に同じ。ガードは
+     測定入力（/coach-new）と同じ hasCoachAccess＋自チーム限定。記録の削除は
+     従来どおり選手本人のみで、このルートでは扱わない（フォームにも削除の
+     導線を出さない） */
+  const cem = rest.match(/^\/member\/(\d+)\/coach-edit\/(\d+)$/);
+  if (cem) {
+    const member = await getMember(env, team.id, Number(cem[1]));
+    if (!member) return html("Not found", 404);
+    if (Number(member.active ?? 1) === 0 && !adminFlag) return html(memberDisabledPage(team), 404);
+    if (!(await hasCoachAccess(env, request, team))) {
+      if (ownMemberId && ownMemberId !== Number(member.id)) return html(memberForbiddenPage(team, ownMemberId), 403);
+      if (ownMemberId) return redirect(`/t/${team.slug}/member/${member.id}`);
+      return redirect(`/t/${team.slug}/coach-login`);
     }
+    const record = await getRecord(env, member.id, Number(cem[2]));
+    if (!record) return html("Not found", 404);
+    if (method === "GET") return html(await editFormPage(env, team, member, record, "", null, null, true));
+    if (method === "POST") return updateMeasurementRecord(env, team, member, record, request, true);
   }
 
   /* 過去の記録の削除（その選手本人のセッションでのみ可。2026-11-17 ユーザー指示で追加）。
