@@ -2213,25 +2213,50 @@ function gradeOptionsHtml(current) {
   const opt = (v, label) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
   return `<option value="" ${cur === null ? "selected" : ""}>未設定</option>` + opt(1, "1年") + opt(2, "2年") + opt(3, "3年");
 }
-/* 選手名のあいうえお順ソート（2026-12-03 本人確認・了承済み。指導者画面の選手一覧の
-   表示順と、名前検索の候補の並びに使う）。日本語ロケール（ja）の照合順で並べ、
-   同じ並び順のときは従来の表示順（sort → id）で安定させる。Intl が使えない環境では
-   通常の文字列比較に落とす。
-   限界：ふりがな情報を持っていないため、漢字の名前は照合エンジンが持つ代表的な
-   読みの順になり、本人の実際の読み方（訓読み等）と一致しない場合がある */
-const NAME_COLLATOR_JA = (() => { try { return new Intl.Collator("ja"); } catch { return null; } })();
-function compareMemberNameJa(a, b) {
-  const an = String((a && a.name) || ""), bn = String((b && b.name) || "");
-  let c = 0;
-  if (NAME_COLLATOR_JA) c = NAME_COLLATOR_JA.compare(an, bn);
-  else c = an < bn ? -1 : an > bn ? 1 : 0;
-  if (c !== 0) return c;
+/* 神戸国際の名簿順ソート（2026-12-03 本人が名簿を送付し、内容確認のうえ了承済み。
+   指導者画面の選手一覧の表示順と、名前検索の候補の並びはこの名簿順にする。
+   従来のあいうえお順はこの名簿順に置き換えた）。
+   照合は空白（半角・全角）を除いた名前で行う。名簿にない選手は対象外として、
+   名簿の選手の後ろに今の並び（sort → id）で出す。同姓同名が複数いる場合も
+   sort → id で安定させる。漢字の異なる別人は同一視しない（例：田村遼季と田村凌季）。
+   名簿は本人が送った順番のまま（64名）。登録名の表記が名簿と違う選手は名簿外の
+   扱いになる */
+const ROSTER_ORDER_NAMES = [
+  "山内 敬太", "久門 駿", "山西 龍飛", "田村 琉維", "村上 涼亮", "赤司 海斗",
+  "曽田 拓実", "高尾 昌斗", "角田 大瑚", "宇崎 聡将", "羽田 金太郎", "五味 龍清",
+  "當間 康明", "彌永 悠星", "浪越 風地", "田村 遼季", "朝田 倖吉", "小泉 嵩",
+  "宇田 啓人", "山野 大晟", "今井 誉", "角田 春馬", "小川 波琉樹", "細谷 颯汰",
+  "鈴木 迅", "楠本 崇太", "上野 紘太郎", "山城 颯音", "宮城 柊成", "山本 大地",
+  "中原 琥優", "村上 虎輝", "今林 佑誠", "坂元 玲王", "福正 瑞綺", "北野 智士",
+  "前村 蓮", "石田 悠人", "西松 風奏", "海谷 蓮", "大久保 勇伸", "今岡 太一",
+  "北田 聖弥", "島田 心絆", "菅本 翔大", "弘田 祐喜", "比嘉 奏心", "松本 煌汰",
+  "堀 遥翔", "武藤 夏渚斗", "山口 侑大", "植村 元翔", "高木 瑛敬", "山本 晄",
+  "米屋 晴翔", "山本 澪凰", "松木 琥汰朗", "美濃部 快斗", "袴田 幸次郎", "生田 渉眞",
+  "岡田 悠慎", "金城 匡飛", "辻本 せいや", "古山 颯汰",
+];
+function normalizeMemberNameKey(name) {
+  return String(name || "").replace(/\s+/g, "");
+}
+const ROSTER_ORDER_INDEX = (() => {
+  const m = new Map();
+  ROSTER_ORDER_NAMES.forEach((n, i) => {
+    const k = normalizeMemberNameKey(n);
+    if (!m.has(k)) m.set(k, i);
+  });
+  return m;
+})();
+function compareMembersByRosterOrder(a, b) {
+  const ia = ROSTER_ORDER_INDEX.get(normalizeMemberNameKey(a && a.name));
+  const ib = ROSTER_ORDER_INDEX.get(normalizeMemberNameKey(b && b.name));
+  const ra = ia === undefined ? Number.MAX_SAFE_INTEGER : ia;
+  const rb = ib === undefined ? Number.MAX_SAFE_INTEGER : ib;
+  if (ra !== rb) return ra - rb;
   const sa = Number(a && a.sort) || 0, sb = Number(b && b.sort) || 0;
   if (sa !== sb) return sa - sb;
   return (Number(a && a.id) || 0) - (Number(b && b.id) || 0);
 }
-function sortMembersByNameJa(members) {
-  return [...members].sort(compareMemberNameJa);
+function sortMembersByRosterOrder(members) {
+  return [...members].sort(compareMembersByRosterOrder);
 }
 /* 新方式の計算：目安の摂取カロリー ＝ 理想体重 × 70kcal（表示は現行方式とそろえて
    10kcal単位に丸める）。理想体重が未設定の選手は計算できないため null を返す */
@@ -6109,10 +6134,11 @@ async function coachPage(env, team, notice = "", opts = {}) {
   /* 顔写真の有無（選手一覧のサムネイル用。2026-12-03 追加） */
   const photoMap = await profilePhotoMap(env, team.id);
 
-  /* 選手一覧の表示順は名前のあいうえお順にする（2026-12-03 本人確認・了承済み）。
+  /* 選手一覧の表示順は本人の名簿順にする（2026-12-03 本人が名簿を送付し確認・
+     了承済み。従来のあいうえお順から置き換え）。
      並べ替えはこの画面の一覧表示と名前検索の候補だけに適用し、チーム平均の計算や
      CSV等の並びは従来どおり（sort → id）にする */
-  const listMembers = sortMembersByNameJa(members);
+  const listMembers = sortMembersByRosterOrder(members);
 
   /* ===== 選手一覧リスト（主役）：1人1行で、その選手の項目ごとの最新値を並べる ===== */
   let body = notice ? `<div class="ok">${esc(notice)}</div>` : "";
@@ -6166,7 +6192,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
     const avgRowHtml = cur.length ? `<tr class="avg-row"><td>チーム平均<span class="rec-meta">各選手の項目ごとの最新値の平均</span></td><td>${avgItemText("height")}</td><td>${avgItemText("weight")}</td><td>${avgItemText("muscle")}</td><td>${avgItemText("fat_pct")}</td><td>${avgItemText("ffm")}</td><td>${avgItemText("smr_pct")}</td><td>${avgItemText("ffmi")}</td><td>${avgText(condLatestList, "sleep_hours")}</td><td>${avgText(condLatestList, "fatigue")}</td><td>${avgText(condLatestList, "pain")}</td><td>—</td></tr>` : "";
     /* 名前検索（2026-12-03 本人確認・了承済み）：名前（の一部）を入力すると自チームの
        候補選手が出て、選ぶとその選手のページ（指導者ビュー）へ行ける。候補は一覧と
-       同じあいうえお順。検索はこの画面の中で完結させ（追加の通信なし）、対象は
+       同じ名簿順。検索はこの画面の中で完結させ（追加の通信なし）、対象は
        自チームの選手だけにする。名前は利用者が入力した文字列のため、候補データを
        JSON で埋め込む際に < や行区切り文字をエスケープして script を壊さないようにする */
     const searchJson = JSON.stringify(listMembers.map((m) => ({
