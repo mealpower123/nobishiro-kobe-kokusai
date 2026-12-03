@@ -202,6 +202,7 @@
   - 既存改修への影響なし（個人ページの目標カロリー5,250kcal表示・コード保存スクリプト・トップ200・ロゴを確認）。
   - デプロイ後（公開URL）：トップ 200（ロゴ参照あり）、/img/kobe-kokusai-logo.jpg ＝ 200・86,724バイト。本番 mealpower-support は無影響（トップ 200・神戸ロゴ参照0件、元コード system/ も未編集）を確認。
   - **未確認**：本番環境での通し確認（実際のチームでの食事記録の追加→表示→自動削除）は、管理者パスワード設定・チーム作成が未完了のため未実施。R2 実バケットでの保存確認も、バケット作成後に行う。
+- GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映済み。コミット **e0e3b6389e480fc75f542ee2705b932db4467363**（メッセージ「食事写真のR2移行＋3か月自動削除（コード受け入れ完了・バケット作成待ちを記録）」）。読み返して blob SHA がローカルと完全一致（_worker.js = 952414da573f2ec4d8a59e18b54ca442b9a13a0a／本記録 = e97a45677af532843b391beb0ef284fae2612351 ※いずれも本追記前の版）を確認。同期記録は ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存。
 
 ## 注意
 
