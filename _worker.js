@@ -3235,6 +3235,109 @@ function profileSettingsPage(team, member, error = "") {
   return layout({ title: "プロフィールの設定", headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
 }
 
+/* 指導者が自チームの選手情報を編集する画面（2026-12-03 本人指示で追加）。
+   指導者画面（指導者セッション）から、選手の名前とプロフィール（生年月日・性別・
+   競技・理想体重）を直せるようにするもの。項目と検証は本人のプロフィール設定と
+   同等（＋名前）。電話番号・パスワードには触らない。生年月日・性別は、未登録の
+   選手では空欄のまま保存できるようにし（名前だけの変更も可）、入力がある場合
+   だけ検証する（ルート側で処理する） */
+function coachProfilePage(team, member, error = "") {
+  const pickedSportKey = memberSportEntry(member) ? memberSportEntry(member).key : sportEntry(team).key;
+  const body = `
+  <h2>選手情報の編集（${esc(member.name)} さん）</h2>
+  <div class="card">
+    ${error ? `<div class="error">${esc(error)}</div>` : ""}
+    <p style="font-size:13.5px;">指導者として、${esc(member.name)} さんの名前とプロフィールを編集します。保存すると、個人ページ・指導者画面の選手一覧・チーム平均・CSVの表示に反映されます。</p>
+    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/coach-profile">
+      <label>名前</label>
+      <input name="name" type="text" required value="${esc(member.name)}" autocomplete="off">
+      <label>生年月日</label>
+      <input name="birthdate" type="date" autocomplete="bday" value="${esc(member.birthdate || "")}">
+      <label>性別</label>
+      <label class="radio-line"><input type="radio" name="sex" value="male" ${member.sex === "male" ? "checked" : ""}> 男</label>
+      <label class="radio-line"><input type="radio" name="sex" value="female" ${member.sex === "female" ? "checked" : ""}> 女</label>
+      <label>競技（任意）</label>
+      <select name="sport">
+        ${SPORT_PALS.map((s) => `<option value="${s.key}" ${pickedSportKey === s.key ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
+      </select>
+      <p class="note">競技を選ぶと、「目安の摂取カロリー」はその競技の活動レベル（標準値）で計算されます。</p>
+      <label>理想体重（目標体重・任意）</label>
+      <input name="ideal_weight" type="number" step="0.1" min="20" max="200" inputmode="decimal" value="${idealWeightOf(member) !== null ? idealWeightOf(member) : ""}" placeholder="例：60.0">
+      <p class="note">目標にしたい体重（kg）です。空欄にすると未設定に戻ります。</p>
+      <button class="btn" type="submit">選手情報を保存する</button>
+    </form>
+    <p class="note">生年月日・性別が未登録の選手は、空欄のままでも保存できます。電話番号とパスワードは、ここでは変更しません。</p>
+  </div>
+  <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a>　<a href="/t/${esc(team.slug)}/coach">← 指導者画面に戻る</a></p>`;
+  return layout({ title: "選手情報の編集", headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
+}
+
+/* 指導者が自チームの選手を削除する確認画面（2026-12-03 本人指示で追加）。
+   取り消せない操作のため、削除される関連記録の件数を明示してから実行する
+   （チーム削除の確認画面と同じ考え方） */
+async function coachDeleteMemberPage(env, team, member, error = "") {
+  const cnt = async (table) => {
+    const r = await env.DB.prepare(`SELECT COUNT(*) AS c FROM ${table} WHERE member_id = ?`).bind(member.id).first();
+    return r ? Number(r.c) : 0;
+  };
+  const recC = await cnt("records");
+  const mealC = await cnt("meal_logs");
+  const photoC = await cnt("meal_photos");
+  const condC = await cnt("conditioning_logs");
+  const trainC = await cnt("training_logs");
+  const memoC = await cnt("memos");
+  const goalC = await cnt("goals");
+  const commentC = await cnt("coach_comments");
+  const body = `
+  <h2>選手の削除（確認）</h2>
+  <div class="card">
+    ${error ? `<div class="error">${esc(error)}</div>` : ""}
+    <p style="font-size:14.5px;">選手 <b>${esc(member.name)}</b> さんを削除します。</p>
+    <p style="font-size:14px;margin-top:10px;">削除すると、この選手の次のデータが<b>すべて完全に削除</b>され、元に戻すことはできません。</p>
+    <ul style="font-size:14px;margin:10px 0 0 20px;line-height:1.9;">
+      <li>測定記録：${recC}件（追加の測定項目の値も含みます）</li>
+      <li>食事記録：${mealC}件（写真 ${photoC}枚も含みます）</li>
+      <li>コンディショニング記録：${condC}件</li>
+      <li>トレーニング記録：${trainC}件</li>
+      <li>のびしろメモ：${memoC}件</li>
+      <li>目標：${goalC}件</li>
+      <li>指導者からのコメント：${commentC}件</li>
+      <li>選手本人のログイン（セッション）</li>
+    </ul>
+    <p style="font-size:14px;margin-top:12px;">本当に削除する場合は、下のボタンを押してください。</p>
+    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/coach-delete" onsubmit="return confirm('この選手を削除しますか？関連する記録もすべて削除され、元に戻せません。');" style="margin-top:12px;">
+      <button class="btn" type="submit" style="background:#b3261e;">この選手を完全に削除する</button>
+    </form>
+  </div>
+  <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a>　<a href="/t/${esc(team.slug)}/coach">← 指導者画面に戻る</a></p>`;
+  return layout({ title: `${member.name} さんの削除`, headerSub: `${team.name}｜指導者専用`, body, badge: teamBadge(team) });
+}
+
+/* 選手の完全削除（2026-12-03 本人指示で追加。指導者画面からの選手削除で使う）。
+   その選手の関連記録をすべて消す（チーム削除の選手版）。他チーム・他の選手には
+   触れない。食事写真は R2 の実体もあわせて消す（チーム削除時の
+   deleteMealPhotoObjectsForTeam と同じ考え方） */
+async function deleteMemberCompletely(env, team, member) {
+  if (env.PHOTOS) {
+    const res = await env.DB.prepare("SELECT r2_key FROM meal_photos WHERE member_id = ? AND team_id = ?").bind(member.id, team.id).all();
+    for (const r of res.results || []) {
+      if (r.r2_key) { try { await env.PHOTOS.delete(String(r.r2_key)); } catch (e) {} }
+    }
+  }
+  await env.DB.prepare("DELETE FROM meal_photos WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM meal_logs WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM records WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM record_values WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM training_logs WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM training_items WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM conditioning_logs WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM memos WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM coach_comments WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM goals WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM sessions WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM members WHERE id = ? AND team_id = ?").bind(member.id, team.id).run();
+}
+
 /* 同じパスワードの選手が複数いる場合に、本人を選ぶ画面 */
 function phoneSelectPage(team, members, token, error = "") {
   const radios = members.map((m) => `<label class="radio-line"><input type="radio" name="member_id" value="${m.id}" required> ${esc(m.name)} さん</label>`).join("");
@@ -5146,12 +5249,14 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
   let body = "";
   if (notice) body += `<div class="ok">${esc(notice)}</div>`;
   if (coachView) {
-    body += `<div class="ok">指導者として閲覧しています（閲覧専用）。選手本人に見えている内容を、そのまま表示しています。入力・編集はできません。</div>
+    body += `<div class="ok">指導者として閲覧しています。選手本人に見えている内容を、そのまま表示しています。測定などの記録の入力・編集はできません。</div>
     <p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>
     <div class="card" style="margin-bottom:14px;padding:12px 14px;">
       <p style="font-size:13px;">パスワード（指導者だけに表示）：${hasCustomPin(member) ? `<b>${esc(member.pw_plain || "")}</b>（自分の好きな数字）` : "電話番号がパスワードです"}</p>
       <p style="font-size:13px;margin-top:6px;">プロフィール：${hasProfile(member) ? `<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）` : "未登録（生年月日・性別）"}／競技：${memberSportEntry(member) ? `<b>${esc(memberSportLabel(member))}</b>` : "未選択（チームの設定で計算）"}／理想体重：${idealWeightOf(member) !== null ? `<b>${fmt1(idealWeightOf(member))}kg</b>` : "未設定"}</p>
       <p class="note" style="margin-top:4px;">本人がパスワードを忘れたときは、この数字を本人に伝えてください。プロフィールは「目安の摂取カロリー」の計算に使います。この表示は、選手本人の画面には出ません。</p>
+      <p style="font-size:13px;margin-top:10px;"><a href="/t/${esc(team.slug)}/member/${member.id}/coach-profile">選手情報を編集する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-delete" style="color:#B3261E;">この選手を削除する</a></p>
+      <p class="note" style="margin-top:4px;">選手情報（名前・プロフィール）の編集と選手の削除は、指導者だけが行えます。測定記録の編集は、従来どおり選手本人だけが行えます。</p>
     </div>`;
   }
   if (ownView) {
@@ -5543,11 +5648,14 @@ async function coachPage(env, team, notice = "", opts = {}) {
       const cl = latestCondByMember.get(mid);
       const fl = condFlags(cl, recentCondByMember.get(mid));
       const nameCell = `<a class="coach-name" href="/t/${esc(team.slug)}/member/${m.id}">${esc(m.name)}</a>${fl.alert ? `<span class="alert-mark" title="コンディショニングに注意が必要な状態です"> ⚠</span>` : ""}`;
+      /* 選手情報の編集・選手の削除への入り口（2026-12-03 本人指示で追加）。
+         実際の可否はルート側で hasCoachAccess により再ガードする */
+      const opsLinks = `<div style="margin-top:3px;font-size:12px;"><a href="/t/${esc(team.slug)}/member/${m.id}/coach-profile">選手情報を編集</a>　<a href="/t/${esc(team.slug)}/member/${m.id}/coach-delete" style="color:#B3261E;">削除</a></div>`;
       const sleepCell = `<td${fl.sleepAlert ? ` class="cell-alert"` : ""}>${cl ? fmt1(cl.sleep_hours) : "—"}</td>`;
       const fatigueCell = `<td${fl.fatigueAlert ? ` class="cell-alert"` : ""}>${cl ? fmtFatigue(cl.fatigue) : "—"}</td>`;
       const painCell = `<td${fl.painAlert ? ` class="cell-alert"` : ""}>${cl ? fmtFatigue(cl.pain) : "—"}</td>`;
       if (!r) {
-        return `<tr><td>${nameCell}<span class="rec-meta not-yet">未入力</span></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>${sleepCell}${fatigueCell}${painCell}<td>${pinCell(m)}</td></tr>`;
+        return `<tr><td>${nameCell}<span class="rec-meta not-yet">未入力</span>${opsLinks}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>${sleepCell}${fatigueCell}${painCell}<td>${pinCell(m)}</td></tr>`;
       }
       /* 測定値は項目ごとの最新値で出す（2026-12-01 本人指示。ダッシュボードと統一）。
          値の出どころが最新の回ではない項目には、ダッシュボードと同じ形で
@@ -5559,7 +5667,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
           ? `<div style="font-size:10.5px;color:#6B6157;margin-top:2px;">${fmtDateR(it.rec.created_at)}の測定</div>` : "";
         return `<td>${fmt1(it.val)}${note}</td>`;
       };
-      return `<tr><td>${nameCell}<span class="rec-meta">全${countByMember.get(mid)}回／最新 ${fmtMD(r.created_at)}</span></td>${itemCell(items && items.height)}${itemCell(items && items.weight)}${itemCell(items && items.muscle)}${itemCell(items && items.fat_pct)}${itemCell(items && items.ffm)}${itemCell(items && items.smr_pct)}${itemCell(items && items.ffmi)}${sleepCell}${fatigueCell}${painCell}<td>${pinCell(m)}</td></tr>`;
+      return `<tr><td>${nameCell}<span class="rec-meta">全${countByMember.get(mid)}回／最新 ${fmtMD(r.created_at)}</span>${opsLinks}</td>${itemCell(items && items.height)}${itemCell(items && items.weight)}${itemCell(items && items.muscle)}${itemCell(items && items.fat_pct)}${itemCell(items && items.ffm)}${itemCell(items && items.smr_pct)}${itemCell(items && items.ffmi)}${sleepCell}${fatigueCell}${painCell}<td>${pinCell(m)}</td></tr>`;
     }).join("");
     /* チーム平均の睡眠・疲労感・体の痛みは、最新のコンディショニング記録がある選手だけで計算する */
     /* 測定値の平均は、各選手の項目ごとの最新値の平均（その項目の最新値がある選手だけで平均する）。
@@ -5571,7 +5679,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
     const avgRowHtml = cur.length ? `<tr class="avg-row"><td>チーム平均<span class="rec-meta">各選手の項目ごとの最新値の平均</span></td><td>${avgItemText("height")}</td><td>${avgItemText("weight")}</td><td>${avgItemText("muscle")}</td><td>${avgItemText("fat_pct")}</td><td>${avgItemText("ffm")}</td><td>${avgItemText("smr_pct")}</td><td>${avgItemText("ffmi")}</td><td>${avgText(condLatestList, "sleep_hours")}</td><td>${avgText(condLatestList, "fatigue")}</td><td>${avgText(condLatestList, "pain")}</td><td>—</td></tr>` : "";
     body += `
     <div class="card" style="padding:14px;">
-      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。入力・編集はできません。</p>
+      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。測定などの入力・編集はできません。選手情報の編集と選手の削除は、名前の下のリンクから行えます。</p>
       ${attentionCount ? `<p class="attention-line">⚠ 注意したい選手 ${attentionCount}名（疲労感・体の痛みが高い、または睡眠が短い選手がいます）</p>` : ""}
       <div class="tbl-scroll">
         <table class="coach-list">
@@ -6125,6 +6233,79 @@ async function handleTeam(env, request, url, path) {
     }
   }
 
+  /* 指導者による選手情報の編集（2026-12-03 本人指示で追加）。
+     指導者画面から、自チームの選手の名前とプロフィール（生年月日・性別・競技・
+     理想体重）を変更できる。ガードは hasCoachAccess（そのチームの指導者
+     セッション、または管理者）で、対象は getMember で自チームの選手に限定する。
+     選手本人は従来のプロフィール設定（/profile）を使う（このルートでは変更
+     させない）。測定記録の編集は従来どおり本人のみで、ここでは広げない */
+  const cpm = rest.match(/^\/member\/(\d+)\/coach-profile$/);
+  if (cpm) {
+    const member = await getMember(env, team.id, Number(cpm[1]));
+    if (!member) return html("Not found", 404);
+    if (!(await hasCoachAccess(env, request, team))) {
+      if (ownMemberId && ownMemberId !== Number(member.id)) return html(memberForbiddenPage(team, ownMemberId), 403);
+      if (ownMemberId) return redirect(`/t/${team.slug}/member/${member.id}/profile`);
+      return redirect(`/t/${team.slug}/coach-login`);
+    }
+    if (method === "GET") return html(coachProfilePage(team, member));
+    if (method === "POST") {
+      const f = await readForm(request);
+      const name = String(f.name || "").trim();
+      if (!name) return html(coachProfilePage(team, member, "名前を入力してください。"), 400);
+      if (name !== member.name) {
+        const dup = await env.DB.prepare("SELECT id FROM members WHERE team_id = ? AND name = ? AND id != ?").bind(team.id, name, member.id).first();
+        if (dup) return html(coachProfilePage(team, member, "その名前は、同じチームの別の選手がすでに使っています。"), 400);
+      }
+      /* 生年月日・性別は、入力がある場合だけ検証して更新する（未登録の選手に
+         無理に登録させないため）。片方だけの入力はエラーにする */
+      let birthdate = member.birthdate || "";
+      let sex = member.sex || "";
+      const bdIn = String(f.birthdate || "").trim();
+      const sexIn = String(f.sex || "");
+      if (bdIn !== "" || sexIn !== "") {
+        if (!isValidBirthdate(bdIn)) return html(coachProfilePage(team, member, "生年月日を正しく入力してください。"), 400);
+        if (sexIn !== "male" && sexIn !== "female") return html(coachProfilePage(team, member, "性別を選んでください。"), 400);
+        birthdate = bdIn;
+        sex = sexIn;
+      }
+      /* 競技・理想体重の扱いは本人のプロフィール保存と同じ */
+      const picked = SPORT_PALS.find((s) => s.key === String(f.sport || ""));
+      const sport = picked ? picked.key : "";
+      const iwRaw = String(f.ideal_weight || "").trim();
+      let idealWeight = null;
+      if (iwRaw !== "") {
+        idealWeight = num(iwRaw);
+        if (idealWeight === null || idealWeight < 20 || idealWeight > 200) {
+          return html(coachProfilePage(team, member, "理想体重は20〜200kgの範囲で入力してください（空欄にすると未設定に戻ります）。"), 400);
+        }
+        idealWeight = Math.round(idealWeight * 10) / 10;
+      }
+      await env.DB.prepare("UPDATE members SET name = ?, birthdate = ?, sex = ?, sport = ?, ideal_weight = ? WHERE id = ?").bind(name, birthdate, sex, sport, idealWeight, member.id).run();
+      return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent("選手情報を保存しました")}`);
+    }
+  }
+
+  /* 指導者による選手の削除（2026-12-03 本人指示で追加）。
+     確認画面（GET）を必ず挟み、POSTで関連記録ごと完全に削除する
+     （deleteMemberCompletely）。ガードは選手情報の編集と同じ */
+  const cdm = rest.match(/^\/member\/(\d+)\/coach-delete$/);
+  if (cdm) {
+    const member = await getMember(env, team.id, Number(cdm[1]));
+    if (!member) return html("Not found", 404);
+    if (!(await hasCoachAccess(env, request, team))) {
+      if (ownMemberId && ownMemberId !== Number(member.id)) return html(memberForbiddenPage(team, ownMemberId), 403);
+      if (ownMemberId) return redirect(`/t/${team.slug}/member/${member.id}`);
+      return redirect(`/t/${team.slug}/coach-login`);
+    }
+    if (method === "GET") return html(await coachDeleteMemberPage(env, team, member));
+    if (method === "POST") {
+      const deletedName = member.name;
+      await deleteMemberCompletely(env, team, member);
+      return redirect(`/t/${team.slug}/coach?msg=${encodeURIComponent(`選手「${deletedName}」さんを削除しました`)}`);
+    }
+  }
+
   /* 個人ページ */
   const mm = rest.match(/^\/member\/(\d+)$/);
   if (mm && method === "GET") {
@@ -6137,7 +6318,7 @@ async function handleTeam(env, request, url, path) {
     }
     /* 指導者ビュー: そのチームの指導者セッション（または管理者）なら閲覧専用で開ける */
     if (await hasCoachAccess(env, request, team)) {
-      return html(await personalPage(env, team, member, "", false, true, "", url.searchParams.get("mw") || ""));
+      return html(await personalPage(env, team, member, url.searchParams.get("msg") || "", false, true, "", url.searchParams.get("mw") || ""));
     }
     if (ownMemberId && ownMemberId !== Number(member.id)) {
       return html(memberForbiddenPage(team, ownMemberId), 403);
