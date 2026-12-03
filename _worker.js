@@ -1495,11 +1495,13 @@ const SCHEMA = [
     created_at TEXT NOT NULL,
     updated_at TEXT
   )`,
-  /* 食事記録の写真（1記録に1枚まで）。叩き台の保存方式として、圧縮済みJPEG等の
-     バイナリを D1 の BLOB に直接持つ（アップロード時にブラウザ側で長辺1200px・
-     JPEG化してから送る前提で、1枚あたり概ね数百KBに収まる）。
-     本番運用で件数が増えたら Cloudflare R2 へ移す想定：その際は data の代わりに
-     R2 のキーを持たせ、配信ルート（/meal-photo/:id）の裏側を差し替えるだけで移行できる。
+  /* 食事記録の写真（1記録に1枚まで）。圧縮済みJPEG等のバイナリ（アップロード時に
+     ブラウザ側で長辺1200px・JPEG化してから送る前提で、1枚あたり概ね数百KBに収まる）。
+     保存先は 2026-12-03 に Cloudflare R2 へ移行：新規アップロードは R2 に保存し、
+     D1 には R2 のキー（r2_key）だけを持つ。R2 バインディング（PHOTOS）が無い環境や
+     移行前の写真は D1 の BLOB（data）にあり、配信ルートは両対応で読み分ける。
+     保存期間は記録日から3か月（2026-12-03 本人確定）：過ぎた写真は実体を自動削除し、
+     purged_at に印を残す（食事記録そのものは残す）。
      配信は必ず認証付きルート経由にし、本人・自チーム指導者・運営だけが見られる */
   `CREATE TABLE IF NOT EXISTS meal_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1592,6 +1594,14 @@ const MIGRATIONS = [
      算出基準が 'ideal' のチームでの「目安の摂取カロリー」（理想体重×70kcal）に使う。
      未設定は NULL。値は本人・自チーム指導者・運営だけが見られる（CSVには出さない） */
   "ALTER TABLE members ADD COLUMN ideal_weight REAL",
+  /* 食事写真の R2 キー（2026-12-03 R2移行で追加）：新規アップロードは R2 に保存し、
+     D1 にはキーだけを持つ。移行前の写真は data（BLOB）のままで、読み取りは両対応。
+     R2 バインディング（PHOTOS）が無い環境では従来どおり data に保存する */
+  "ALTER TABLE meal_photos ADD COLUMN r2_key TEXT DEFAULT ''",
+  /* 食事写真の自動削除の印（2026-12-03 本人確定）：記録日から3か月を過ぎた写真は
+     実体（R2オブジェクト／D1 BLOB）を自動削除し、その日時に purged_at を入れる。
+     行自体は残し、一覧で「保存期間を過ぎて削除された」と分かるようにする */
+  "ALTER TABLE meal_photos ADD COLUMN purged_at TEXT",
 ];
 
 let schemaReady = false;
@@ -2986,6 +2996,7 @@ async function handleAdmin(env, request, url, path) {
     await env.DB.prepare("DELETE FROM memos WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM coach_comments WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM goals WHERE team_id = ?").bind(team.id).run();
+    await deleteMealPhotoObjectsForTeam(env, team.id);
     await env.DB.prepare("DELETE FROM meal_photos WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM meal_logs WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM pending_logins WHERE team_id = ?").bind(team.id).run();
@@ -4281,17 +4292,104 @@ async function getMealLog(env, memberId, logId) {
   return env.DB.prepare("SELECT * FROM meal_logs WHERE id = ? AND member_id = ?").bind(logId, memberId).first();
 }
 
-/* その選手の写真ID対応表（meal_log_id → meal_photos.id）。一覧のサムネイル表示用に
-   バイナリ本体は読まず、IDだけを引く */
-async function mealPhotoIdMap(env, memberId) {
-  const res = await env.DB.prepare("SELECT id, meal_log_id FROM meal_photos WHERE member_id = ? ORDER BY id ASC").bind(memberId).all();
+/* その選手の写真の状態対応表（meal_log_id → { id, active, purged }）。一覧表示用に
+   バイナリ本体は読まず、保存先の有無（R2キー／D1 BLOB）と削除済みの印だけを引く。
+   active＝いま見られる写真がある／purged＝保存期間を過ぎて自動削除された */
+async function mealPhotoStateMap(env, memberId) {
+  const res = await env.DB.prepare(
+    "SELECT id, meal_log_id, purged_at, CASE WHEN r2_key IS NOT NULL AND r2_key <> '' THEN 1 ELSE 0 END AS has_r2, CASE WHEN data IS NOT NULL THEN 1 ELSE 0 END AS has_data FROM meal_photos WHERE member_id = ? ORDER BY id ASC"
+  ).bind(memberId).all();
   const map = new Map();
-  for (const r of res.results || []) map.set(Number(r.meal_log_id), Number(r.id));
+  for (const r of res.results || []) {
+    map.set(Number(r.meal_log_id), {
+      id: Number(r.id),
+      active: !r.purged_at && (Number(r.has_r2) === 1 || Number(r.has_data) === 1),
+      purged: !!r.purged_at,
+    });
+  }
   return map;
 }
 
 async function getMealPhoto(env, memberId, photoId) {
   return env.DB.prepare("SELECT * FROM meal_photos WHERE id = ? AND member_id = ?").bind(photoId, memberId).first();
+}
+
+/* 食事写真の保存（2026-12-03 R2移行）。R2 バインディング（env.PHOTOS）がある環境では
+   圧縮済みバイナリを R2 に保存し、D1 にはキーだけを持つ。バインディングが無い環境や
+   R2 への保存に失敗した場合は、従来どおり D1 の BLOB に保存する（バインディング設定が
+   済む前でも食事記録が壊れず、移行前の写真との読み取り互換も保つため）。
+   配信は必ず認証付きルート（/meal-photo/:id）経由とし、R2 の公開URLは作らない */
+async function storeMealPhoto(env, teamId, memberId, logId, mime, bytes) {
+  const r2 = env.PHOTOS;
+  if (r2) {
+    const key = `meal-photos/${teamId}/${memberId}/${logId}/${crypto.randomUUID()}`;
+    try {
+      await r2.put(key, bytes, { httpMetadata: { contentType: mime } });
+      await env.DB.prepare(
+        "INSERT INTO meal_photos (meal_log_id, team_id, member_id, mime, size, data, r2_key, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)"
+      ).bind(logId, teamId, memberId, mime, bytes.length, key, nowIso()).run();
+      return;
+    } catch (e) {
+      /* R2 への保存に失敗したら D1 保存に切り替える */
+    }
+  }
+  await env.DB.prepare(
+    "INSERT INTO meal_photos (meal_log_id, team_id, member_id, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(logId, teamId, memberId, mime, bytes.length, bytes, nowIso()).run();
+}
+
+/* 食事写真を行ごと削除する（差し替え・写真削除・記録削除用）。R2 の実体もあわせて消す */
+async function deleteMealPhotosForLog(env, memberId, logId) {
+  const res = await env.DB.prepare("SELECT r2_key FROM meal_photos WHERE meal_log_id = ? AND member_id = ?").bind(logId, memberId).all();
+  if (env.PHOTOS) {
+    for (const r of res.results || []) {
+      if (r.r2_key) { try { await env.PHOTOS.delete(String(r.r2_key)); } catch (e) {} }
+    }
+  }
+  await env.DB.prepare("DELETE FROM meal_photos WHERE meal_log_id = ? AND member_id = ?").bind(logId, memberId).run();
+}
+
+/* チーム削除時の R2 後片付け（行の削除は呼び出し側の既存処理で行う） */
+async function deleteMealPhotoObjectsForTeam(env, teamId) {
+  if (!env.PHOTOS) return;
+  const res = await env.DB.prepare("SELECT r2_key FROM meal_photos WHERE team_id = ? AND r2_key IS NOT NULL AND r2_key <> ''").bind(teamId).all();
+  for (const r of res.results || []) {
+    try { await env.PHOTOS.delete(String(r.r2_key)); } catch (e) {}
+  }
+}
+
+/* 写真の保存期限の境目（JST の今日から3か月前の日付）。記録日がこの日より前の写真が
+   自動削除の対象になる（ちょうど3か月前の日の写真はまだ残す） */
+function mealPhotoCutoffDate() {
+  const parts = todayJst().split("-").map(Number);
+  const first = new Date(Date.UTC(parts[0], parts[1] - 1 - 3, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const day = Math.min(parts[2], lastDay);
+  const p = (x) => String(x).padStart(2, "0");
+  return `${first.getUTCFullYear()}-${p(first.getUTCMonth() + 1)}-${p(day)}`;
+}
+
+/* 食事写真の自動削除（2026-12-03 本人確定：記録日から3か月を過ぎた写真は消していく）。
+   消すのは写真の実体（R2オブジェクト／D1 BLOB）と参照だけで、食事記録そのもの
+   （日付・区分・メモ）は残す。削除した行には purged_at を入れ、一覧で
+   「保存期間を過ぎて削除された」と分かるようにする。
+   実行タイミング：その選手の個人ページ表示時と、食事記録の追加時（どちらも
+   その選手の分だけを掃除する）。呼び出し側では失敗しても本処理を止めないよう
+   try/catch で包む前提の補助処理 */
+async function purgeOldMealPhotos(env, memberId) {
+  const cutoff = mealPhotoCutoffDate();
+  const res = await env.DB.prepare(
+    `SELECT p.id AS id, p.r2_key AS r2_key FROM meal_photos p
+     JOIN meal_logs l ON l.id = p.meal_log_id
+     WHERE p.member_id = ? AND l.log_date < ? AND p.purged_at IS NULL
+       AND (p.data IS NOT NULL OR (p.r2_key IS NOT NULL AND p.r2_key <> ''))`
+  ).bind(memberId, cutoff).all();
+  const rows = res.results || [];
+  for (const r of rows) {
+    if (r.r2_key && env.PHOTOS) { try { await env.PHOTOS.delete(String(r.r2_key)); } catch (e) {} }
+    await env.DB.prepare("UPDATE meal_photos SET data = NULL, r2_key = '', purged_at = ? WHERE id = ?").bind(nowIso(), r.id).run();
+  }
+  return rows.length;
 }
 
 /* 週（月曜始まり）の計算。日付文字列（YYYY-MM-DD、JST の暦日）同士で扱い、
@@ -4341,7 +4439,8 @@ function mealSection(team, member, logs, photoMap, editable, weekParam) {
         <span style="font-weight:800;font-size:15px;">${fmtWeekRange(start)}</span>
         ${start < thisWeek ? `<a href="${base}?mw=${nextWeek}#sec-meals" style="font-size:14px;">次の週 →</a>` : `<span style="font-size:14px;color:var(--muted,#8a7f72);">今週</span>`}
       </div>
-      ${start !== thisWeek ? `<p style="margin-top:6px;font-size:13.5px;"><a href="${base}#sec-meals">今週の記録に戻る</a></p>` : ""}`;
+      ${start !== thisWeek ? `<p style="margin-top:6px;font-size:13.5px;"><a href="${base}#sec-meals">今週の記録に戻る</a></p>` : ""}
+      <p class="note" style="margin-top:8px;">写真は直近3か月分まで見られます（記録日から3か月を過ぎた写真は、自動で削除されます）。</p>`;
   if (!inWeek.length) {
     inner += `<p style="font-size:14px;margin-top:12px;">この週の食事記録はまだありません。${editable ? "食べたものを写真とメモで残せます。" : ""}</p>`;
   } else {
@@ -4354,10 +4453,12 @@ function mealSection(team, member, logs, photoMap, editable, weekParam) {
     inner += dates.map((d) => {
       const dayLogs = [...byDate.get(d)].sort((a, b) => mealTypeOrder(a.meal_type) - mealTypeOrder(b.meal_type) || Number(a.id) - Number(b.id));
       const entries = dayLogs.map((l) => {
-        const photoId = photoMap.get(Number(l.id));
-        const thumb = photoId
-          ? `<a href="${base}/meal-photo/${photoId}"><img src="${base}/meal-photo/${photoId}" alt="${esc(mealTypeLabel(l.meal_type))}の写真" loading="lazy" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:10px;background:#f3e9dc;"></a>`
-          : "";
+        const photoState = photoMap.get(Number(l.id));
+        const thumb = photoState && photoState.active
+          ? `<a href="${base}/meal-photo/${photoState.id}"><img src="${base}/meal-photo/${photoState.id}" alt="${esc(mealTypeLabel(l.meal_type))}の写真" loading="lazy" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:10px;background:#f3e9dc;"></a>`
+          : photoState && photoState.purged
+            ? `<div style="display:flex;align-items:center;justify-content:center;width:96px;height:96px;flex:none;box-sizing:border-box;padding:6px;border-radius:10px;background:#f7f1e6;border:1px dashed #d8c6a8;color:#8a7f72;font-size:11px;line-height:1.5;text-align:center;">写真は保存期間を過ぎたため削除されました</div>`
+            : "";
         const memo = String(l.memo || "").trim()
           ? `<p style="font-size:14px;white-space:pre-wrap;margin-top:2px;">${esc(l.memo)}</p>`
           : "";
@@ -4413,7 +4514,7 @@ function mealPhotoFileError(file) {
   return "";
 }
 
-function mealFormPage(team, member, log, photoId, error = "", vals = null) {
+function mealFormPage(team, member, log, photoState, error = "", vals = null) {
   const isEdit = !!log;
   const v = vals || (isEdit
     ? { log_date: log.log_date, meal_type: log.meal_type, memo: String(log.memo || "") }
@@ -4433,10 +4534,11 @@ function mealFormPage(team, member, log, photoId, error = "", vals = null) {
       ${MEAL_TYPES.map((t) => `<span class="scale-item"><label class="scale-opt"><input type="radio" name="meal_type" value="${t.key}" ${String(v.meal_type) === t.key ? "checked" : ""}>${t.label}</label></span>`).join("")}
       </div>
       <label>写真（任意）</label>
-      ${isEdit && photoId ? `<p style="margin:4px 0;"><img src="${base}/meal-photo/${photoId}" alt="現在の写真" style="display:block;width:140px;height:140px;object-fit:cover;border-radius:10px;background:#f3e9dc;"></p>
+      ${isEdit && photoState && photoState.active ? `<p style="margin:4px 0;"><img src="${base}/meal-photo/${photoState.id}" alt="現在の写真" style="display:block;width:140px;height:140px;object-fit:cover;border-radius:10px;background:#f3e9dc;"></p>
       <label style="font-weight:400;font-size:14px;"><input type="checkbox" name="remove_photo" value="1" style="width:auto;"> 写真を削除する（新しい写真を選ぶと差し替わります）</label>` : ""}
+      ${isEdit && photoState && photoState.purged ? `<p class="note" style="margin:4px 0;">写真は保存期間（3か月）を過ぎたため削除されています。新しい写真を選ぶと、その写真で登録されます。</p>` : ""}
       <input id="meal-photo-input" name="photo" type="file" accept="image/*">
-      <p class="note" style="margin:4px 0 0;">写真は自動で小さくしてから送ります（長辺1200pxまで）。</p>
+      <p class="note" style="margin:4px 0 0;">写真は自動で小さくしてから送ります（長辺1200pxまで）。写真は直近3か月分まで見られます（3か月を過ぎた写真は自動で削除されます）。</p>
       <label>メモ（任意）</label>
       <textarea name="memo" rows="3" maxlength="1000" placeholder="例：ごはん大盛り、鶏むね肉のサラダ、牛乳">${esc(v.memo)}</textarea>
       <button class="btn" type="submit">${isEdit ? "この内容で保存する" : "この内容で登録する"}</button>
@@ -5287,9 +5389,11 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
   const cLogs = await memberConditioningLogs(env, member.id);
   body += accSection("sec-cond", "コンディショニング", { cnt: cLogs.length ? `${cLogs.length}件` : "", hint: cLogs.length ? "直近10件の平均" : "" }, conditioningSection(team, member, cLogs, ownView));
   /* 食事記録（写真＋テキストのみ。2026-12-01 追加）。週単位で切り替えて表示し、
-     週の指定（?mw=）があるときは最初から開いておく。指導者ビューでも同じ描画で連動する */
+     週の指定（?mw=）があるときは最初から開いておく。指導者ビューでも同じ描画で連動する。
+     表示のついでに、記録日から3か月を過ぎた写真の自動削除（その選手の分だけ）も行う */
+  try { await purgeOldMealPhotos(env, member.id); } catch (e) {}
   const mealLogs = await memberMealLogs(env, member.id);
-  const mealPhotoMap = await mealPhotoIdMap(env, member.id);
+  const mealPhotoMap = await mealPhotoStateMap(env, member.id);
   body += accSection("sec-meals", "食事記録", { cnt: mealLogs.length ? `${mealLogs.length}件` : "", hint: "週ごとに表示", open: !!mealWeek }, mealSection(team, member, mealLogs, mealPhotoMap, ownView, mealWeek));
   /* 指導者からのコメントは、折りたたみセクションの最後に置く（見本v3） */
   body += commentsAcc;
@@ -6408,8 +6512,9 @@ async function handleTeam(env, request, url, path) {
 
   /* 食事記録の写真配信（認証付き）。開けるのは本人のセッション（または管理者）と、
      自チームの指導者ビューだけ。他の選手・未ログインには出さない。
-     保存先は叩き台として D1 の BLOB（meal_photos.data）。R2 へ移す場合は
-     このルートの取得元を差し替える */
+     保存先は R2（r2_key）が主で、移行前の写真は D1 の BLOB（data）から読む両対応。
+     R2 の公開URLは作らず、必ずこの認証付きルートを通す。
+     保存期間（3か月）を過ぎて自動削除された写真は出さない */
   const mph = rest.match(/^\/member\/(\d+)\/meal-photo\/(\d+)$/);
   if (mph && method === "GET") {
     const member = await getMember(env, team.id, Number(mph[1]));
@@ -6423,7 +6528,21 @@ async function handleTeam(env, request, url, path) {
       return redirect(`/t/${team.slug}/member/${member.id}`);
     }
     const photo = await getMealPhoto(env, member.id, Number(mph[2]));
-    if (!photo || !photo.data) return html("Not found", 404);
+    if (!photo || photo.purged_at) return html("Not found", 404);
+    if (photo.r2_key && env.PHOTOS) {
+      const obj = await env.PHOTOS.get(String(photo.r2_key)).catch(() => null);
+      if (obj) {
+        return new Response(obj.body, {
+          status: 200,
+          headers: {
+            "Content-Type": String(photo.mime || "image/jpeg"),
+            "Content-Length": String(obj.size),
+            "Cache-Control": "private, max-age=3600",
+          },
+        });
+      }
+    }
+    if (!photo.data) return html("Not found", 404);
     const bytes = photo.data instanceof Uint8Array ? photo.data : new Uint8Array(photo.data);
     return new Response(bytes, {
       status: 200,
@@ -6445,6 +6564,8 @@ async function handleTeam(env, request, url, path) {
     if (g.error) return g.error;
     if (method === "GET") return html(mealFormPage(team, g.member, null, null));
     if (method === "POST") {
+      /* 追加のついでに、3か月を過ぎた写真の自動削除（その選手の分だけ）も行う */
+      try { await purgeOldMealPhotos(env, g.member.id); } catch (e) {}
       const fd = await request.formData();
       const parsed = parseMealForm(fd);
       const file = fd.get("photo");
@@ -6460,9 +6581,7 @@ async function handleTeam(env, request, url, path) {
       const logId = ins && ins.meta ? Number(ins.meta.last_row_id) : 0;
       if (hasFile && logId) {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        await env.DB.prepare(
-          "INSERT INTO meal_photos (meal_log_id, team_id, member_id, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-        ).bind(logId, team.id, g.member.id, String(file.type || "image/jpeg"), bytes.length, bytes, nowIso()).run();
+        await storeMealPhoto(env, team.id, g.member.id, logId, String(file.type || "image/jpeg"), bytes);
       }
       return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent("食事を記録しました")}`);
     }
@@ -6474,9 +6593,9 @@ async function handleTeam(env, request, url, path) {
     if (g.error) return g.error;
     const log = await getMealLog(env, g.member.id, Number(mealEdit[2]));
     if (!log) return html("Not found", 404);
-    const photoMap = await mealPhotoIdMap(env, g.member.id);
-    const photoId = photoMap.get(Number(log.id)) || null;
-    if (method === "GET") return html(mealFormPage(team, g.member, log, photoId));
+    const photoMap = await mealPhotoStateMap(env, g.member.id);
+    const photoState = photoMap.get(Number(log.id)) || null;
+    if (method === "GET") return html(mealFormPage(team, g.member, log, photoState));
     if (method === "POST") {
       const fd = await request.formData();
       const parsed = parseMealForm(fd);
@@ -6484,20 +6603,19 @@ async function handleTeam(env, request, url, path) {
       const hasFile = !!file && typeof file !== "string" && Number(file.size) > 0;
       const fileError = hasFile ? mealPhotoFileError(file) : "";
       if (parsed.error || fileError) {
-        return html(mealFormPage(team, g.member, log, photoId, parsed.error || fileError,
+        return html(mealFormPage(team, g.member, log, photoState, parsed.error || fileError,
           { log_date: String(fd.get("log_date") || ""), meal_type: String(fd.get("meal_type") || ""), memo: String(fd.get("memo") || "") }), 400);
       }
       await env.DB.prepare(
         "UPDATE meal_logs SET log_date = ?, meal_type = ?, memo = ?, updated_at = ? WHERE id = ? AND member_id = ?"
       ).bind(parsed.date, parsed.mealType, parsed.memo, nowIso(), log.id, g.member.id).run();
       if (hasFile) {
-        await env.DB.prepare("DELETE FROM meal_photos WHERE meal_log_id = ? AND member_id = ?").bind(log.id, g.member.id).run();
+        /* 差し替え：古い写真は実体（R2／D1）ごと消してから新しい写真を保存する */
+        await deleteMealPhotosForLog(env, g.member.id, log.id);
         const bytes = new Uint8Array(await file.arrayBuffer());
-        await env.DB.prepare(
-          "INSERT INTO meal_photos (meal_log_id, team_id, member_id, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-        ).bind(log.id, team.id, g.member.id, String(file.type || "image/jpeg"), bytes.length, bytes, nowIso()).run();
+        await storeMealPhoto(env, team.id, g.member.id, log.id, String(file.type || "image/jpeg"), bytes);
       } else if (String(fd.get("remove_photo") || "") === "1") {
-        await env.DB.prepare("DELETE FROM meal_photos WHERE meal_log_id = ? AND member_id = ?").bind(log.id, g.member.id).run();
+        await deleteMealPhotosForLog(env, g.member.id, log.id);
       }
       return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent("食事記録を修正しました")}`);
     }
@@ -6509,7 +6627,7 @@ async function handleTeam(env, request, url, path) {
     if (g.error) return g.error;
     const log = await getMealLog(env, g.member.id, Number(mealDel[2]));
     if (!log) return html("Not found", 404);
-    await env.DB.prepare("DELETE FROM meal_photos WHERE meal_log_id = ? AND member_id = ?").bind(log.id, g.member.id).run();
+    await deleteMealPhotosForLog(env, g.member.id, log.id);
     await env.DB.prepare("DELETE FROM meal_logs WHERE id = ? AND member_id = ?").bind(log.id, g.member.id).run();
     return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent("食事記録を削除しました")}`);
   }
