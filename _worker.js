@@ -1960,6 +1960,14 @@ table.coach-list tr.avg-row td:first-child{background:var(--orange-light);}
 /* チーム平均の直上に繰り返す見出し行（2026-12-03 本人指示）。先頭の見出しと同じ th の体裁で、
    上に区切り線だけ足して選手行との境目を分かりやすくする */
 table.coach-list tr.avg-head th{border-top:2px solid var(--line);}
+/* 指導者画面の名前検索（2026-12-03 本人確認・了承済み）：名前（の一部）を入れると
+   自チームの候補選手が出て、選ぶとその選手のページへ行ける */
+.member-search{margin:0 0 12px;}
+.member-search label{display:block;font-size:13px;font-weight:800;margin-bottom:6px;}
+.member-search input{width:100%;box-sizing:border-box;padding:11px 12px;font-size:16px;border:1.5px solid var(--line);border-radius:10px;background:#fff;}
+.member-search-results{margin-top:8px;}
+.member-search-results:empty{margin-top:0;}
+.member-search-hit{display:block;background:var(--orange-light);border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin-bottom:6px;font-weight:800;text-decoration:none;}
 /* コンディショニングのアラート（指導者一覧のみ。2026-11-17 追加、2026-11-23 に条件変更）：
    最新の記録が条件A（疲労感と体の痛みの平均が8超）・条件C（どちらか一方が9超）に当たる欄と、
    睡眠が6時間未満の欄を赤系で色付けする（条件の定義は coachPage の condFlags） */
@@ -2204,6 +2212,26 @@ function gradeOptionsHtml(current) {
   const cur = gradeOf({ grade: current });
   const opt = (v, label) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
   return `<option value="" ${cur === null ? "selected" : ""}>未設定</option>` + opt(1, "1年") + opt(2, "2年") + opt(3, "3年");
+}
+/* 選手名のあいうえお順ソート（2026-12-03 本人確認・了承済み。指導者画面の選手一覧の
+   表示順と、名前検索の候補の並びに使う）。日本語ロケール（ja）の照合順で並べ、
+   同じ並び順のときは従来の表示順（sort → id）で安定させる。Intl が使えない環境では
+   通常の文字列比較に落とす。
+   限界：ふりがな情報を持っていないため、漢字の名前は照合エンジンが持つ代表的な
+   読みの順になり、本人の実際の読み方（訓読み等）と一致しない場合がある */
+const NAME_COLLATOR_JA = (() => { try { return new Intl.Collator("ja"); } catch { return null; } })();
+function compareMemberNameJa(a, b) {
+  const an = String((a && a.name) || ""), bn = String((b && b.name) || "");
+  let c = 0;
+  if (NAME_COLLATOR_JA) c = NAME_COLLATOR_JA.compare(an, bn);
+  else c = an < bn ? -1 : an > bn ? 1 : 0;
+  if (c !== 0) return c;
+  const sa = Number(a && a.sort) || 0, sb = Number(b && b.sort) || 0;
+  if (sa !== sb) return sa - sb;
+  return (Number(a && a.id) || 0) - (Number(b && b.id) || 0);
+}
+function sortMembersByNameJa(members) {
+  return [...members].sort(compareMemberNameJa);
 }
 /* 新方式の計算：目安の摂取カロリー ＝ 理想体重 × 70kcal（表示は現行方式とそろえて
    10kcal単位に丸める）。理想体重が未設定の選手は計算できないため null を返す */
@@ -6081,6 +6109,11 @@ async function coachPage(env, team, notice = "", opts = {}) {
   /* 顔写真の有無（選手一覧のサムネイル用。2026-12-03 追加） */
   const photoMap = await profilePhotoMap(env, team.id);
 
+  /* 選手一覧の表示順は名前のあいうえお順にする（2026-12-03 本人確認・了承済み）。
+     並べ替えはこの画面の一覧表示と名前検索の候補だけに適用し、チーム平均の計算や
+     CSV等の並びは従来どおり（sort → id）にする */
+  const listMembers = sortMembersByNameJa(members);
+
   /* ===== 選手一覧リスト（主役）：1人1行で、その選手の項目ごとの最新値を並べる ===== */
   let body = notice ? `<div class="ok">${esc(notice)}</div>` : "";
   body += `<h2>選手一覧（最新の測定値）</h2>`;
@@ -6090,7 +6123,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
     const pinCell = (m) => hasCustomPin(m)
       ? `<b>${esc(m.pw_plain || "")}</b>`
       : `<span class="rec-meta">電話番号がパスワード</span>`;
-    const rows = members.map((m) => {
+    const rows = listMembers.map((m) => {
       const mid = Number(m.id);
       const r = latestByMember.get(mid);
       const cl = latestCondByMember.get(mid);
@@ -6131,9 +6164,58 @@ async function coachPage(env, team, notice = "", opts = {}) {
     const listHeadRow = (cls) => `<tr${cls ? ` class="${cls}"` : ""}><th>選手</th><th>身長</th><th>体重</th><th>筋肉量</th><th>体脂肪率</th><th>除脂肪量</th><th>骨格筋率</th><th>FFMI</th><th>睡眠</th><th>疲労感</th><th>体の痛み</th><th>パスワード</th></tr>`;
     const avgHeadRowHtml = cur.length ? listHeadRow("avg-head") : "";
     const avgRowHtml = cur.length ? `<tr class="avg-row"><td>チーム平均<span class="rec-meta">各選手の項目ごとの最新値の平均</span></td><td>${avgItemText("height")}</td><td>${avgItemText("weight")}</td><td>${avgItemText("muscle")}</td><td>${avgItemText("fat_pct")}</td><td>${avgItemText("ffm")}</td><td>${avgItemText("smr_pct")}</td><td>${avgItemText("ffmi")}</td><td>${avgText(condLatestList, "sleep_hours")}</td><td>${avgText(condLatestList, "fatigue")}</td><td>${avgText(condLatestList, "pain")}</td><td>—</td></tr>` : "";
+    /* 名前検索（2026-12-03 本人確認・了承済み）：名前（の一部）を入力すると自チームの
+       候補選手が出て、選ぶとその選手のページ（指導者ビュー）へ行ける。候補は一覧と
+       同じあいうえお順。検索はこの画面の中で完結させ（追加の通信なし）、対象は
+       自チームの選手だけにする。名前は利用者が入力した文字列のため、候補データを
+       JSON で埋め込む際に < や行区切り文字をエスケープして script を壊さないようにする */
+    const searchJson = JSON.stringify(listMembers.map((m) => ({
+      name: String(m.name || ""),
+      label: String(m.name || "") + (gradeOf(m) !== null ? `（${gradeOf(m)}年）` : ""),
+      url: `/t/${team.slug}/member/${m.id}`,
+    }))).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+    const searchHtml = `
+      <div class="member-search">
+        <label for="member-search-input">選手を名前で探す</label>
+        <input type="text" id="member-search-input" placeholder="名前（の一部）を入力すると候補が出ます" autocomplete="off">
+        <div id="member-search-results" class="member-search-results"></div>
+      </div>
+      <script>
+      (function () {
+        var MEMBERS = ${searchJson};
+        var input = document.getElementById("member-search-input");
+        var box = document.getElementById("member-search-results");
+        if (!input || !box) return;
+        var norm = function (s) {
+          return String(s || "").replace(/[ァ-ヶ]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0x60); }).replace(/\s+/g, "");
+        };
+        var render = function () {
+          var q = norm(input.value);
+          box.innerHTML = "";
+          if (!q) return;
+          var hits = MEMBERS.filter(function (m) { return norm(m.name).indexOf(q) !== -1; }).slice(0, 10);
+          if (!hits.length) {
+            var p = document.createElement("p");
+            p.className = "note";
+            p.textContent = "「" + input.value.trim() + "」に合う選手が見つかりませんでした";
+            box.appendChild(p);
+            return;
+          }
+          hits.forEach(function (m) {
+            var a = document.createElement("a");
+            a.className = "member-search-hit";
+            a.href = m.url;
+            a.textContent = m.label;
+            box.appendChild(a);
+          });
+        };
+        input.addEventListener("input", render);
+      })();
+      </script>`;
     body += `
     <div class="card" style="padding:14px;">
-      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。測定値の入力、選手情報の編集、選手の削除は、名前の下のリンクから行えます。すでに入っている測定記録の編集は、選手の個人ページから行えます。</p>
+      ${searchHtml}
+      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。測定値の入力、選手情報の編集、選手の削除は、名前の下のリンクから行えます。すでに入っている測定記録の編集は、選手の個人ページから行えます。名前で探すときは、一覧の上の検索欄に名前（の一部）を入れてください。</p>
       ${attentionCount ? `<p class="attention-line">⚠ 注意したい選手 ${attentionCount}名（疲労感・体の痛みが高い、または睡眠が短い選手がいます）</p>` : ""}
       <div class="tbl-scroll">
         <table class="coach-list">
