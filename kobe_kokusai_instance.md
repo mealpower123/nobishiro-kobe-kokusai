@@ -221,6 +221,7 @@
   - デプロイ後（公開URL）：トップ 200（ロゴ参照あり）、/img/kobe-kokusai-logo.jpg ＝ 200・86,724バイト。本番 mealpower-support は無影響（トップ 200・神戸ロゴ参照0件・新ルート参照0件、元コード system/ も未編集）を確認。
   - **未確認**：本番環境での通し確認（実際のチームでの指導者ログイン→編集・削除）は、管理者パスワード設定・チーム作成が未完了のため未実施（従来どおり）。
 - 確認用スクリーンショット（分割6枚）：~/workspace/tairyu_club/kobe_coach_player_admin_check/coach_upper.png ／ coach_lower.png（指導者画面の編集入口）／ coach_profile_upper.png ／ coach_profile_lower.png（編集フォーム）／ coach_delete_upper.png ／ coach_delete_lower.png（削除確認）（モックD1で実ワーカーが生成したHTMLをローカル描画したもの。表示内容は公開版と同一のコード）
+- GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映済み。コミット **debe7e13aa67408bf8f29ebb7af7e59240da44db**（メッセージ「指導者画面からの選手情報の編集・選手の削除を追加」）。読み返して blob SHA がローカルと完全一致（_worker.js = 5098a495fad543d195f4bd025896605660a9ec99／本記録 = 4e77c4eb2c0d4c0d595234f5f825f43cb3a79818 ※いずれも本追記前の版）を確認。同期記録は ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存。
 
 ## 注意
 
