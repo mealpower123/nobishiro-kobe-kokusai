@@ -223,6 +223,24 @@
 - 確認用スクリーンショット（分割6枚）：~/workspace/tairyu_club/kobe_coach_player_admin_check/coach_upper.png ／ coach_lower.png（指導者画面の編集入口）／ coach_profile_upper.png ／ coach_profile_lower.png（編集フォーム）／ coach_delete_upper.png ／ coach_delete_lower.png（削除確認）（モックD1で実ワーカーが生成したHTMLをローカル描画したもの。表示内容は公開版と同一のコード）
 - GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映済み。コミット **debe7e13aa67408bf8f29ebb7af7e59240da44db**（メッセージ「指導者画面からの選手情報の編集・選手の削除を追加」）。読み返して blob SHA がローカルと完全一致（_worker.js = 5098a495fad543d195f4bd025896605660a9ec99／本記録 = 4e77c4eb2c0d4c0d595234f5f825f43cb3a79818 ※いずれも本追記前の版）を確認。同期記録は ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存。
 
+## 指導者画面：チーム平均の直上にも測定項目の見出しを繰り返し表示（2026-12-03・本人指示）
+
+本人の指示：「チーム平均の上部分にも各測定項目の表記しておいてわかりやすいように」（実際の指導者画面のスクリーンショット付き）。選手一覧の下の方（チーム平均の行）まで来ると、どの列がどの項目か分からなくなるため、チーム平均のすぐ上にも見出しをもう一度出す、という指示。
+
+- 変更は専用コピー **~/workspace/tairyu_club/kobe_system/_worker.js** のみ。本番共用の元コード（system/）は未編集（avg-head の参照0件を確認）、本番 mealpower-support へはデプロイしていない。DBには触っていない。
+- 変更内容：
+  1. 指導者画面の選手一覧テーブルで、見出し行を `listHeadRow()` として共通化し、先頭の見出しとチーム平均直上の繰り返し見出しでまったく同じ文言・並び（選手・身長・体重・筋肉量・体脂肪率・除脂肪量・骨格筋率・FFMI・睡眠・疲労感・体の痛み・パスワードの12列）を使うようにした。同じ table 内の th 行のため、列の並び・幅は先頭とずれない（横スクロール時も同様）。
+  2. 繰り返し見出し（class="avg-head"）は、チーム平均行があるときだけ、その直前に1行だけ出す。各選手行には付けない。見分けのため上に2pxの区切り線だけを足した（CSS 1行追加）。
+  3. 既存の改修（選手情報の編集・削除の入口リンク、ロゴ表示など）には影響なし（検証で確認）。
+- デプロイ：nobishiro-kobe-kokusai のみ。デプロイID **79ccdfe1**（79ccdfe1-fe2b-440d-a296-87f93ee516f9）。
+- 検証結果：
+  - node --check 構文OK。
+  - ローカル検証（モックD1＝node:sqlite インメモリで実ワーカーを実行）で **全17項目PASS**：トップ200・ロゴ参照あり／指導者画面200／先頭見出しあり／avg-head が1つだけ・チーム平均行の直前（間に選手行なし）／繰り返し見出しの項目名・並びが先頭と完全一致（12列）／チーム平均の値が正しい（身長176.3＝測定あり3名の平均）／選手行4名分・未入力行あり／既存の編集・削除リンクあり／「身長」の見出しは2回だけ（先頭＋繰り返し）。
+  - デプロイ後（公開URL）：トップ 200（ロゴ参照あり）、/img/kobe-kokusai-logo.jpg ＝ 200・86,724バイト。本番 mealpower-support は無影響（トップ 200・神戸ロゴ参照0件・avg-head 参照0件、元コード system/ も未編集）を確認。
+  - **未確認**：本番環境の指導者画面そのものは、管理者パスワード設定・チーム作成が未完了のため直接開けない。確認はローカルのモック／描画で行った（下記スクリーンショットは、モックD1で実ワーカーが生成した指導者画面のHTMLをローカル描画したもの。表示内容は公開版と同一のコード）。
+- 確認用スクリーンショット（分割2枚）：~/workspace/tairyu_club/kobe_avg_header_check/coach_upper.png（選手一覧の上部）／ coach_lower.png（選手一覧の下部：繰り返し見出し＋チーム平均が一緒に見える画面）
+- GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映し、読み返して一致を確認する（コミット・blob SHA は同期記録 ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存）。
+
 ## 注意
 
 - 既存の本番システム（mealpower-support／D1 ID a606fb4f-f340-4dbf-b438-b307f98f27c2）とは完全に別です。このインスタンスのチームは team_registry.md（既存システム用台帳）には混ぜず、このファイルで管理します

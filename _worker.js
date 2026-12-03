@@ -1928,6 +1928,9 @@ table.coach-list th,table.coach-list td{white-space:nowrap;padding:7px 6px;}
 table.coach-list th:first-child,table.coach-list td:first-child{position:sticky;left:0;background:#fff;z-index:1;box-shadow:1px 0 0 var(--line);white-space:normal;min-width:92px;}
 table.coach-list tr.avg-row td{font-weight:800;background:var(--orange-light);}
 table.coach-list tr.avg-row td:first-child{background:var(--orange-light);}
+/* チーム平均の直上に繰り返す見出し行（2026-12-03 本人指示）。先頭の見出しと同じ th の体裁で、
+   上に区切り線だけ足して選手行との境目を分かりやすくする */
+table.coach-list tr.avg-head th{border-top:2px solid var(--line);}
 /* コンディショニングのアラート（指導者一覧のみ。2026-11-17 追加、2026-11-23 に条件変更）：
    最新の記録が条件A（疲労感と体の痛みの平均が8超）・条件C（どちらか一方が9超）に当たる欄と、
    睡眠が6時間未満の欄を赤系で色付けする（条件の定義は coachPage の condFlags） */
@@ -5676,6 +5679,11 @@ async function coachPage(env, team, notice = "", opts = {}) {
       const vals = members.map((m) => { const it = itemsByMember.get(Number(m.id)); return it ? it[key].val : null; }).filter((v) => v !== null);
       return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : "—";
     };
+    /* 選手一覧の見出し行。先頭の見出しと、チーム平均の直上に繰り返す見出しで共用し、
+       文言・並び・列幅が必ず一致するようにする（繰り返しは 2026-12-03 本人指示：
+       一覧の下部まで来ると、どの列がどの項目か分からなくなるため） */
+    const listHeadRow = (cls) => `<tr${cls ? ` class="${cls}"` : ""}><th>選手</th><th>身長</th><th>体重</th><th>筋肉量</th><th>体脂肪率</th><th>除脂肪量</th><th>骨格筋率</th><th>FFMI</th><th>睡眠</th><th>疲労感</th><th>体の痛み</th><th>パスワード</th></tr>`;
+    const avgHeadRowHtml = cur.length ? listHeadRow("avg-head") : "";
     const avgRowHtml = cur.length ? `<tr class="avg-row"><td>チーム平均<span class="rec-meta">各選手の項目ごとの最新値の平均</span></td><td>${avgItemText("height")}</td><td>${avgItemText("weight")}</td><td>${avgItemText("muscle")}</td><td>${avgItemText("fat_pct")}</td><td>${avgItemText("ffm")}</td><td>${avgItemText("smr_pct")}</td><td>${avgItemText("ffmi")}</td><td>${avgText(condLatestList, "sleep_hours")}</td><td>${avgText(condLatestList, "fatigue")}</td><td>${avgText(condLatestList, "pain")}</td><td>—</td></tr>` : "";
     body += `
     <div class="card" style="padding:14px;">
@@ -5683,8 +5691,9 @@ async function coachPage(env, team, notice = "", opts = {}) {
       ${attentionCount ? `<p class="attention-line">⚠ 注意したい選手 ${attentionCount}名（疲労感・体の痛みが高い、または睡眠が短い選手がいます）</p>` : ""}
       <div class="tbl-scroll">
         <table class="coach-list">
-          <tr><th>選手</th><th>身長</th><th>体重</th><th>筋肉量</th><th>体脂肪率</th><th>除脂肪量</th><th>骨格筋率</th><th>FFMI</th><th>睡眠</th><th>疲労感</th><th>体の痛み</th><th>パスワード</th></tr>
+          ${listHeadRow("")}
           ${rows}
+          ${avgHeadRowHtml}
           ${avgRowHtml}
         </table>
       </div>
