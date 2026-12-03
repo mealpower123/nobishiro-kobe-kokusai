@@ -388,3 +388,21 @@ cd ~/workspace/side_business/bunt_app
   - **未確認**：本番環境の指導者画面そのものは、管理者パスワード設定・チーム作成が未完了のため直接開けない。確認はローカルのモック／描画で行った（下記スクリーンショットは、モックD1で実ワーカーが生成した指導者画面のHTMLをローカル描画したもの。表示内容は公開版と同一のコード）。
 - 確認用スクリーンショット（分割2枚）：~/workspace/tairyu_club/kobe_roster_order_check/list_upper.png（検索欄＋一覧上部：山内→山内→村上→田村遼季→辻本→古山）／ list_lower.png（一覧下部：名簿外 太郎→田村 凌季→繰り返し見出し＋チーム平均）
 - GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映し、読み返して一致を確認する（コミット・blob SHA は同期記録 ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存）。
+
+## 名簿順：田村凌季を名簿16番「田村 遼季」と同一人物として扱う対応付け（2026-12-03・本人回答）
+
+本人の流れ：名簿順の反映後、こちらから「名簿16番は『田村 遼季』だが、実データ側の登録名は『田村 凌季』で漢字が違うため名簿外扱いになる」と正直に注記したところ、本人が「同一人物なので送った順番でいいです」と回答した。その回答を受けて、この1件分だけの対応付けを追加した。
+
+- 変更は専用コピー **~/workspace/tairyu_club/kobe_system/_worker.js** のみ。本番共用の元コード（system/）は未編集（ROSTER_NAME_ALIASES／ROSTER_ORDER の参照0件を確認）、本番 mealpower-support へはデプロイしていない。DBスキーマ変更なし。変更前の控え：~/workspace/tairyu_club/backups/_worker.js.bak-20261203-pretamuralias。
+- 変更内容：
+  1. **別名対応付けの追加**：`ROSTER_NAME_ALIASES`（正規化済み名前の対応表）を新設し、登録名「田村 凌季」（空白なしの「田村凌季」も正規化で同じキーになる）を、名簿16番「田村 遼季」の順位に結びつけた。照合は新設の `rosterOrderIndexOf` を経由し、`compareMembersByRosterOrder` の他のルール（空白の吸収、名簿外は後ろに sort → id、同姓同名の安定化）は一切変えていない。
+  2. **他の選手の照合ルールは不変**：漢字違いは別人という原則はそのまま。この例外は本人が同一人物と回答した田村の1件分だけ。
+  3. **名前検索の候補**も一覧と同じ listMembers を使うため、自動的に同じ並び（16番位置）が効く（検索の仕組み自体は変更なし）。CSV等の並びも従来どおり変更なし。
+  4. 名簿順コード上部のコメントも、原則＋この例外1件の形に合わせて更新した。
+- デプロイ：nobishiro-kobe-kokusai のみ。デプロイID **66a3d2ad**（66a3d2ad-de62-49bb-9261-3a56cc90cd7f）。
+- 検証結果：
+  - node --check 構文OK。
+  - ローカル検証（モックD1＝node:sqlite インメモリで実ワーカーを実行）で **全8項目PASS／0 FAIL**：トップ200・ロゴ参照あり／指導者画面200／検索候補の並びが想定どおり（山内 敬太→浪越 風地→**田村 凌季**→田村遼季→朝田 倖吉→名簿外 太郎）で、「田村 凌季」が名簿16番の位置（浪越 風地の次・朝田 倖吉の前）に並ぶ／表の行順も同じ／名簿外の選手が最後のまま／登録名を空白なし「田村凌季」に変えても同じ16番位置になる。
+  - デプロイ後（公開URL）：トップ 200（ロゴ参照あり）、/img/kobe-kokusai-logo.jpg ＝ 200・86,724バイト・image/jpeg。本番 mealpower-support は無影響（トップ 200・神戸ロゴ参照0件）を確認。
+  - **未確認**：本番環境の指導者画面そのものは、管理者パスワード設定・チーム作成が未完了のため直接開けない。確認はローカルのモックで行った（従来どおり）。
+- GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映し、読み返して一致を確認する（コミット・blob SHA は同期記録 ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存）。

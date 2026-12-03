@@ -2218,7 +2218,9 @@ function gradeOptionsHtml(current) {
    従来のあいうえお順はこの名簿順に置き換えた）。
    照合は空白（半角・全角）を除いた名前で行う。名簿にない選手は対象外として、
    名簿の選手の後ろに今の並び（sort → id）で出す。同姓同名が複数いる場合も
-   sort → id で安定させる。漢字の異なる別人は同一視しない（例：田村遼季と田村凌季）。
+   sort → id で安定させる。漢字の異なる別人は同一視しないのが原則だが、
+   例外として下記 ROSTER_NAME_ALIASES の対応付け（本人が同一人物と回答した
+   1件分だけ）は同一人物として名簿の位置に並べる。
    名簿は本人が送った順番のまま（64名）。登録名の表記が名簿と違う選手は名簿外の
    扱いになる */
 const ROSTER_ORDER_NAMES = [
@@ -2245,9 +2247,21 @@ const ROSTER_ORDER_INDEX = (() => {
   });
   return m;
 })();
+/* 名簿と登録名の表記が違うが本人が同一人物と回答した分の対応付け（2026-12-03 本人回答）。
+   登録名「田村 凌季」は名簿16番「田村 遼季」と同一人物のため、その位置に並べる。
+   この1件分だけの例外で、他の選手の照合ルール（空白の吸収のみ・漢字違いは別人）は変えない。
+   キー・値とも空白を除いた正規化済みの名前で持つ */
+const ROSTER_NAME_ALIASES = new Map([
+  [normalizeMemberNameKey("田村 凌季"), normalizeMemberNameKey("田村 遼季")],
+]);
+function rosterOrderIndexOf(name) {
+  const k = normalizeMemberNameKey(name);
+  const key = ROSTER_NAME_ALIASES.get(k) || k;
+  return ROSTER_ORDER_INDEX.get(key);
+}
 function compareMembersByRosterOrder(a, b) {
-  const ia = ROSTER_ORDER_INDEX.get(normalizeMemberNameKey(a && a.name));
-  const ib = ROSTER_ORDER_INDEX.get(normalizeMemberNameKey(b && b.name));
+  const ia = rosterOrderIndexOf(a && a.name);
+  const ib = rosterOrderIndexOf(b && b.name);
   const ra = ia === undefined ? Number.MAX_SAFE_INTEGER : ia;
   const rb = ib === undefined ? Number.MAX_SAFE_INTEGER : ib;
   if (ra !== rb) return ra - rb;
