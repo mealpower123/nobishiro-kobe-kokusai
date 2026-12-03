@@ -1271,6 +1271,13 @@ function redirect(location, extraHeaders = {}) {
 
 async function readForm(request) {
   const fd = await request.formData();
+  return formFields(fd);
+}
+
+/* FormData から文字列フィールドだけを取り出す（ファイルは "" になる）。
+   写真つきフォームでは、呼び出し側が formData を直接読んでファイルも扱うため、
+   readForm と同じ変換を FormData 受け取りでも使えるように分けてある */
+function formFields(fd) {
   const out = {};
   for (const [k, v] of fd.entries()) {
     const val = typeof v === "string" ? v : "";
@@ -1333,6 +1340,7 @@ const SCHEMA = [
     sex TEXT DEFAULT '',
     sport TEXT DEFAULT '',
     ideal_weight REAL,
+    grade INTEGER,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
   )`,
@@ -1513,6 +1521,22 @@ const SCHEMA = [
     data BLOB,
     created_at TEXT NOT NULL
   )`,
+  /* プロフィールの顔写真（1選手に1枚まで。2026-12-03 本人追加指示）。
+     保存先は食事写真と同じ流儀（R2 バインディングがあれば R2、無ければ D1 の BLOB）だが、
+     食事写真と違い、保存期間による自動削除（3か月）の対象にはしない
+     （プロフィール写真として残り続ける）。配信は必ず認証付きルート
+     （/t/:slug/member/:id/photo）経由とし、本人・自チーム指導者・運営だけが見られる */
+  `CREATE TABLE IF NOT EXISTS profile_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    team_id INTEGER NOT NULL,
+    member_id INTEGER NOT NULL UNIQUE,
+    mime TEXT NOT NULL DEFAULT 'image/jpeg',
+    size INTEGER NOT NULL DEFAULT 0,
+    data BLOB,
+    r2_key TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+  )`,
 ];
 
 /* 既存DB（旧スキーマ）向けの列追加。すでにある場合は失敗するので握りつぶす */
@@ -1602,6 +1626,11 @@ const MIGRATIONS = [
      実体（R2オブジェクト／D1 BLOB）を自動削除し、その日時に purged_at を入れる。
      行自体は残し、一覧で「保存期間を過ぎて削除された」と分かるようにする */
   "ALTER TABLE meal_photos ADD COLUMN purged_at TEXT",
+  /* 学年（2026-12-03 本人指示で追加）：選手のプロフィールに学年（1年／2年／3年）を
+     持たせる。未設定は NULL。既存の選手は未設定のまま壊れない。指導者画面の
+     選手一覧・CSV・個人ページのプロフィール表示に出し、管理画面では
+     学年ごとの平均（チーム平均と同じ項目・計算方法）を出すために使う */
+  "ALTER TABLE members ADD COLUMN grade INTEGER",
 ];
 
 let schemaReady = false;
@@ -2158,6 +2187,24 @@ function idealWeightOf(member) {
   if (w === null || w < 20 || w > 200) return null;
   return w;
 }
+/* 学年（2026-12-03 本人指示で追加）：1年／2年／3年のいずれかだけを有効とし、
+   未設定（NULL・空）や範囲外の値は null（未設定）として扱う */
+function gradeOf(member) {
+  const g = num(member && member.grade);
+  return g === 1 || g === 2 || g === 3 ? g : null;
+}
+/* フォーム入力から学年を読む：'1'〜'3' のときだけ数値、それ以外（未選択・不正値）は
+   null（未設定）として保存する（学年は任意項目のため、エラーにはしない） */
+function gradeFromInput(v) {
+  const s = String(v ?? "").trim();
+  return s === "1" || s === "2" || s === "3" ? Number(s) : null;
+}
+/* 学年セレクトの選択肢（登録・本人のプロフィール設定・指導者の選手情報編集で共用） */
+function gradeOptionsHtml(current) {
+  const cur = gradeOf({ grade: current });
+  const opt = (v, label) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
+  return `<option value="" ${cur === null ? "selected" : ""}>未設定</option>` + opt(1, "1年") + opt(2, "2年") + opt(3, "3年");
+}
 /* 新方式の計算：目安の摂取カロリー ＝ 理想体重 × 70kcal（表示は現行方式とそろえて
    10kcal単位に丸める）。理想体重が未設定の選手は計算できないため null を返す */
 function idealWeightCalc(member) {
@@ -2552,6 +2599,50 @@ function adminCoachCodeIssuedPage(team, coachCode) {
   return layout({ title: "指導者コードを発行しました", headerSub: "運営専用", body });
 }
 
+/* 学年ごとの平均（2026-12-03 本人指示で追加）：管理画面のチーム詳細に出す。
+   項目と計算方法は指導者画面のチーム平均とまったく同じにする（各選手の
+   項目ごとの最新値の平均。項目ごとに、値がある選手だけで平均する。
+   睡眠・疲労感・体の痛みは最新のコンディショニング記録がある選手だけが対象）。
+   対象は有効な選手のみ（指導者画面とそろえる）。対象人数はその学年の選手数
+   （測定値がない選手も人数には含む）。学年が未設定の選手は「学年未設定」の
+   行に分けて集計し、未設定の選手がいない場合はその行自体を出さない。
+   選手がいない学年は「選手なし」と分かる形で出す */
+async function gradeAveragesSectionHtml(env, team) {
+  const membersRes = await env.DB.prepare("SELECT * FROM members WHERE team_id = ? AND COALESCE(active, 1) = 1 ORDER BY sort ASC, id ASC").bind(team.id).all();
+  const members = membersRes.results || [];
+  const recsRes = await env.DB.prepare("SELECT * FROM records WHERE team_id = ? ORDER BY round ASC, id ASC").bind(team.id).all();
+  const itemsByMember = itemLatestByMember(recsRes.results || []);
+  const condRes = await env.DB.prepare("SELECT * FROM conditioning_logs WHERE team_id = ? ORDER BY log_date ASC, id ASC").bind(team.id).all();
+  const latestCondByMember = new Map();
+  for (const l of condRes.results || []) latestCondByMember.set(Number(l.member_id), l);
+  const avgOf = (vals) => {
+    const vs = vals.filter((v) => v !== null && v !== undefined);
+    return vs.length ? (vs.reduce((a, b) => a + b, 0) / vs.length).toFixed(1) : "—";
+  };
+  const groups = [
+    { key: 1, label: "1年" },
+    { key: 2, label: "2年" },
+    { key: 3, label: "3年" },
+    { key: null, label: "学年未設定" },
+  ];
+  const rows = groups.map((g) => {
+    const gs = members.filter((m) => gradeOf(m) === g.key);
+    if (!gs.length) {
+      if (g.key === null) return "";
+      return `<tr><td>${g.label}</td><td>0名</td><td colspan="10">選手なし</td></tr>`;
+    }
+    const itemAvg = (key) => avgOf(gs.map((m) => { const it = itemsByMember.get(Number(m.id)); return it ? it[key].val : null; }));
+    const condAvg = (key) => avgOf(gs.map((m) => { const cl = latestCondByMember.get(Number(m.id)); return cl ? num(cl[key]) : null; }));
+    return `<tr><td>${g.label}</td><td>${gs.length}名</td><td>${itemAvg("height")}</td><td>${itemAvg("weight")}</td><td>${itemAvg("muscle")}</td><td>${itemAvg("fat_pct")}</td><td>${itemAvg("ffm")}</td><td>${itemAvg("smr_pct")}</td><td>${itemAvg("ffmi")}</td><td>${condAvg("sleep_hours")}</td><td>${condAvg("fatigue")}</td><td>${condAvg("pain")}</td></tr>`;
+  }).join("");
+  return `
+  <h2>学年ごとの平均</h2>
+  <div class="card">
+    <table><tr><th>学年</th><th>対象人数</th><th>身長</th><th>体重</th><th>筋肉量</th><th>体脂肪率</th><th>除脂肪量</th><th>骨格筋率</th><th>FFMI</th><th>睡眠</th><th>疲労感</th><th>体の痛み</th></tr>${rows}</table>
+    <p class="note">指導者画面のチーム平均と同じ項目・同じ計算方法です（各選手の項目ごとの最新値の平均。項目ごとに、値がある選手だけで平均します。睡眠・疲労感・体の痛みは、最新のコンディショニング記録がある選手だけが対象です）。対象人数は、その学年の選手の人数です（測定値がない選手も人数には含みます）。学年が未設定の選手は「学年未設定」として分けて集計します。学年は、選手本人のプロフィール設定と、指導者画面の選手情報の編集で設定できます。</p>
+  </div>`;
+}
+
 async function adminTeamPage(env, team, message = "") {
   const membersRes = await env.DB.prepare("SELECT * FROM members WHERE team_id = ? ORDER BY sort ASC, id ASC").bind(team.id).all();
   const members = membersRes.results || [];
@@ -2574,7 +2665,8 @@ async function adminTeamPage(env, team, message = "") {
       : "プロフィール未登録（生年月日・性別）";
     const sportState = memberSportEntry(m) ? `競技：${esc(memberSportLabel(m))}` : "競技：未選択";
     const idealState = idealWeightOf(m) !== null ? `理想体重：${fmt1(idealWeightOf(m))}kg` : "理想体重：未設定";
-    memberRows += `<tr><td>${esc(m.name)}<br><span style="font-size:12px;">${profileState}／${sportState}／${idealState}</span></td><td>${rc.c}件${rc.c ? `（最新：${fmtDateR(latestRecDate)}）` : ""}</td><td>${phoneState}<br>パスワード：${pwState}</td><td>${activeState}</td><td style="white-space:nowrap;">
+    const gradeState = gradeOf(m) !== null ? `学年：${gradeOf(m)}年` : "学年：未設定";
+    memberRows += `<tr><td>${esc(m.name)}<br><span style="font-size:12px;">${profileState}／${sportState}／${idealState}／${gradeState}</span></td><td>${rc.c}件${rc.c ? `（最新：${fmtDateR(latestRecDate)}）` : ""}</td><td>${phoneState}<br>パスワード：${pwState}</td><td>${activeState}</td><td style="white-space:nowrap;">
       <a href="/t/${esc(team.slug)}/member/${m.id}" target="_blank">個人ページ</a>
       <form method="POST" action="/admin/members/${m.id}/phone-reset" style="display:inline;" onsubmit="return confirm('電話番号をリセットします。本人が新しい電話番号を登録するまでログインできなくなります。よろしいですか？');"><button type="submit">電話番号リセット</button></form>
       <form method="POST" action="/admin/members/${m.id}/toggle-active" style="display:inline;"><button type="submit">${Number(m.active ?? 1) === 0 ? "有効化" : "無効化"}</button></form>
@@ -2602,6 +2694,8 @@ async function adminTeamPage(env, team, message = "") {
   }
   /* チーム共通の追加の測定項目（運営は一覧の確認のみ。操作は指導者画面から。2026-11-27） */
   const measureItems = await teamMeasureItems(env, team.id);
+  /* 学年ごとの平均（2026-12-03 本人指示で追加） */
+  const gradeAvgHtml = await gradeAveragesSectionHtml(env, team);
   const body = `
   <p><a href="/admin">← チーム一覧に戻る</a></p>
   <h2>${esc(team.name)}（/t/${esc(team.slug)}）</h2>
@@ -2687,6 +2781,7 @@ async function adminTeamPage(env, team, message = "") {
     <p class="note">パスワードに「自分の好きな数字」を設定した選手がその数字を忘れた場合は、上の「パスワード」欄で数字を確認して、本人に伝えてください（指導者画面の選手一覧でも確認できます）。この確認用の表示は、運営と指導者（自チームのみ）にだけ見えます。選手を変更したい場合は、選手本人が個人ページの「パスワードの設定」から変更できます。</p>
     <p class="note">「無効化」した選手はチームページの一覧に表示されず、ログインもできなくなります（記録データは残ります）。</p>
   </div>
+  ${gradeAvgHtml}
   <h2>測定・目標の記録（新しい順・最大200件）</h2>
   <div class="card">
     ${recs.length ? `<table><tr><th>日付</th><th>名前</th><th>身長</th><th>体重</th><th>筋肉量</th><th>体脂肪率</th><th>除脂肪量</th><th>骨格筋率</th><th>FFMI</th><th>振り返り</th></tr>${recRows}</table><p class="note"><a href="/admin/teams/${team.id}/export.csv">CSVでダウンロード</a>（全記録）</p>` : `<p style="font-size:14px;">まだ記録がありません。</p>`}
@@ -2751,7 +2846,7 @@ async function adminTeamDeletePage(env, team, error = "") {
 
 async function adminExportCsv(env, team) {
   const res = await env.DB.prepare(
-    `SELECT r.id, r.round, m.name, r.weight, r.muscle, r.fat_pct, r.smr_pct, r.ffmi, r.height, r.prev_rating, r.prev_effort,
+    `SELECT r.id, r.round, m.name, m.grade AS member_grade, r.weight, r.muscle, r.fat_pct, r.smr_pct, r.ffmi, r.height, r.prev_rating, r.prev_effort,
             r.body_goal_type, r.body_goal_value, r.action_goals, r.action_free, r.aspiration, r.created_at
      FROM records r JOIN members m ON m.id = r.member_id
      WHERE r.team_id = ? ORDER BY m.sort ASC, r.round ASC`
@@ -2761,15 +2856,17 @@ async function adminExportCsv(env, team) {
   const measureItems = await teamMeasureItems(env, team.id);
   const valuesMap = await teamRecordValuesMap(env, team.id);
   const csvEsc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-  const head = ["回", "名前", "身長cm", "体重kg", "筋肉量kg", "体脂肪率%", "除脂肪量kg", "骨格筋率%", "FFMI", "前回達成度", "工夫したこと", "目標", "達成したらどうなりたいか", "記録日時",
+  const head = ["回", "名前", "学年", "身長cm", "体重kg", "筋肉量kg", "体脂肪率%", "除脂肪量kg", "骨格筋率%", "FFMI", "前回達成度", "工夫したこと", "目標", "達成したらどうなりたいか", "記録日時",
     ...measureItems.map((it) => it.unit ? `${it.name}（${it.unit}）` : it.name)];
   const lines = [head.map(csvEsc).join(",")];
   for (const r of rows) {
     /* 除脂肪量は体重・体脂肪率からの自動計算（小数第1位まで）。計算できない場合は空欄 */
     const ffm = ffmOf(r);
     const vm = valuesMap.get(Number(r.id));
+    /* 学年（2026-12-03 追加）：未設定の選手は空欄にする */
+    const gv = gradeOf({ grade: r.member_grade });
     lines.push([
-      r.round, r.name, r.height, r.weight, r.muscle, r.fat_pct, ffm === null ? "" : Math.round(ffm * 10) / 10, r.smr_pct, r.ffmi, r.prev_rating ?? "", r.prev_effort,
+      r.round, r.name, gv !== null ? gv : "", r.height, r.weight, r.muscle, r.fat_pct, ffm === null ? "" : Math.round(ffm * 10) / 10, r.smr_pct, r.ffmi, r.prev_rating ?? "", r.prev_effort,
       goalCombinedText(r), r.aspiration, r.created_at,
       ...measureItems.map((it) => (vm && vm.has(Number(it.id)) ? vm.get(Number(it.id)) : "")),
     ].map(csvEsc).join(","));
@@ -2811,6 +2908,7 @@ async function adminBackupJson(env) {
        JSON が写真の分量で膨らむのを避けるための叩き台の判断で、写真本体の保全は
        本番運用で R2 化する際にあわせて見直す */
     meal_photos: await all("SELECT id, meal_log_id, team_id, member_id, mime, size, created_at FROM meal_photos ORDER BY id ASC"),
+    profile_photos: await all("SELECT id, team_id, member_id, mime, size, created_at FROM profile_photos ORDER BY id ASC"),
   };
   const jst = new Date(Date.now() + 9 * 3600 * 1000);
   const p = (n) => String(n).padStart(2, "0");
@@ -3001,6 +3099,8 @@ async function handleAdmin(env, request, url, path) {
     await env.DB.prepare("DELETE FROM goals WHERE team_id = ?").bind(team.id).run();
     await deleteMealPhotoObjectsForTeam(env, team.id);
     await env.DB.prepare("DELETE FROM meal_photos WHERE team_id = ?").bind(team.id).run();
+    await deleteProfilePhotoObjectsForTeam(env, team.id);
+    await env.DB.prepare("DELETE FROM profile_photos WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM meal_logs WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM pending_logins WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM sessions WHERE team_id = ? OR member_id IN (SELECT id FROM members WHERE team_id = ?)").bind(team.id, team.id).run();
@@ -3105,11 +3205,15 @@ function registerPage(team, error = "") {
       <label>性別</label>
       <label class="radio-line"><input type="radio" name="sex" value="male" required> 男</label>
       <label class="radio-line"><input type="radio" name="sex" value="female" required> 女</label>
+      <label>学年（任意）</label>
+      <select name="grade">
+        ${gradeOptionsHtml(null)}
+      </select>
       <label>競技（任意）</label>
       <select name="sport">
         ${SPORT_PALS.map((s) => `<option value="${s.key}" ${sportEntry(team).key === s.key ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
       </select>
-      <p class="note">生年月日と性別、競技は、個人ページに表示される「目安の摂取カロリー」の計算に使います。競技を選ぶと、その競技の活動レベル（標準値）で計算されます（最初はチームの競技が選ばれています）。見られるのは、あなたと、あなたのチームの指導者と運営だけです。</p>
+      <p class="note">生年月日と性別、競技は、個人ページに表示される「目安の摂取カロリー」の計算に使います。競技を選ぶと、その競技の活動レベル（標準値）で計算されます（最初はチームの競技が選ばれています）。学年は、指導者画面の選手一覧や、管理画面の「学年ごとの平均」の集計に使います。見られるのは、あなたと、あなたのチームの指導者と運営だけです。</p>
       <label>ログイン用パスワードの決め方</label>
       <label class="radio-line"><input type="radio" name="pw_mode" value="phone" checked> 電話番号をパスワードにする</label>
       <label class="radio-line"><input type="radio" name="pw_mode" value="custom"> 自分の好きな数字をパスワードにする</label>
@@ -3207,7 +3311,7 @@ function passwordSettingsPage(team, member, error = "") {
    既存の選手が後から登録できるようにするためのもの。未登録でも従来機能はそのまま使える。
    登録すると「目安の摂取カロリー」が基礎代謝方式との平均で計算できるようになり、
    競技を選ぶと、その競技の標準PALで計算されるようになる */
-function profileSettingsPage(team, member, error = "") {
+function profileSettingsPage(team, member, error = "", photoId = null) {
   const age = hasProfile(member) ? ageOnJstDate(member.birthdate, new Date()) : null;
   const pickedSportKey = memberSportEntry(member) ? memberSportEntry(member).key : sportEntry(team).key;
   const body = `
@@ -3215,13 +3319,18 @@ function profileSettingsPage(team, member, error = "") {
   <div class="card">
     ${error ? `<div class="error">${esc(error)}</div>` : ""}
     <p style="font-size:13.5px;">生年月日と性別、競技、理想体重は、個人ページに表示される「目安の摂取カロリー」の計算に使います。</p>
-    ${hasProfile(member) ? `<p style="font-size:13.5px;margin-top:6px;">現在の登録：<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${age}歳）${memberSportEntry(member) ? `／競技：<b>${esc(memberSportLabel(member))}</b>` : ""}${idealWeightOf(member) !== null ? `／理想体重：<b>${fmt1(idealWeightOf(member))}kg</b>` : ""}</p>` : `<p style="font-size:13.5px;margin-top:6px;">まだ登録されていません。登録すると、目安の摂取カロリーがより正確に計算できます。</p>`}
-    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/profile">
+    ${hasProfile(member) ? `<p style="font-size:13.5px;margin-top:6px;">現在の登録：<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${age}歳）${gradeOf(member) !== null ? `／学年：<b>${gradeOf(member)}年</b>` : ""}${memberSportEntry(member) ? `／競技：<b>${esc(memberSportLabel(member))}</b>` : ""}${idealWeightOf(member) !== null ? `／理想体重：<b>${fmt1(idealWeightOf(member))}kg</b>` : ""}</p>` : `<p style="font-size:13.5px;margin-top:6px;">まだ登録されていません。登録すると、目安の摂取カロリーがより正確に計算できます。</p>`}
+    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/profile" enctype="multipart/form-data">
       <label>生年月日</label>
       <input name="birthdate" type="date" required autocomplete="bday" value="${esc(member.birthdate || "")}">
       <label>性別</label>
       <label class="radio-line"><input type="radio" name="sex" value="male" ${member.sex === "male" ? "checked" : ""} required> 男</label>
       <label class="radio-line"><input type="radio" name="sex" value="female" ${member.sex === "female" ? "checked" : ""} required> 女</label>
+      <label>学年（任意）</label>
+      <select name="grade">
+        ${gradeOptionsHtml(member.grade)}
+      </select>
+      <p class="note">学年は、指導者画面の選手一覧や、管理画面の「学年ごとの平均」の集計に使います。</p>
       <label>競技（任意）</label>
       <select name="sport">
         ${SPORT_PALS.map((s) => `<option value="${s.key}" ${pickedSportKey === s.key ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
@@ -3230,9 +3339,11 @@ function profileSettingsPage(team, member, error = "") {
       <label>理想体重（目標体重・任意）</label>
       <input name="ideal_weight" type="number" step="0.1" min="20" max="200" inputmode="decimal" value="${idealWeightOf(member) !== null ? idealWeightOf(member) : ""}" placeholder="例：60.0">
       <p class="note">目標にしたい体重（kg）です。チームの設定によっては、「目安の摂取カロリー」の計算に使います（理想体重 × 70kcal）。空欄にすると未設定に戻ります。</p>
+      ${facePhotoFieldHtml(team, member, photoId)}
       <button class="btn" type="submit">プロフィールを保存する</button>
     </form>
-    <p class="note">生年月日と性別、競技、理想体重を見られるのは、あなたと、あなたのチームの指導者と運営だけです。他の選手には表示されません。</p>
+    ${photoCompressScriptHtml("face-photo-input")}
+    <p class="note">生年月日と性別、学年、競技、理想体重、顔写真を見られるのは、あなたと、あなたのチームの指導者と運営だけです。他の選手には表示されません。</p>
   </div>
   <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a></p>`;
   return layout({ title: "プロフィールの設定", headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
@@ -3244,14 +3355,14 @@ function profileSettingsPage(team, member, error = "") {
    同等（＋名前）。電話番号・パスワードには触らない。生年月日・性別は、未登録の
    選手では空欄のまま保存できるようにし（名前だけの変更も可）、入力がある場合
    だけ検証する（ルート側で処理する） */
-function coachProfilePage(team, member, error = "") {
+function coachProfilePage(team, member, error = "", photoId = null) {
   const pickedSportKey = memberSportEntry(member) ? memberSportEntry(member).key : sportEntry(team).key;
   const body = `
   <h2>選手情報の編集（${esc(member.name)} さん）</h2>
   <div class="card">
     ${error ? `<div class="error">${esc(error)}</div>` : ""}
     <p style="font-size:13.5px;">指導者として、${esc(member.name)} さんの名前とプロフィールを編集します。保存すると、個人ページ・指導者画面の選手一覧・チーム平均・CSVの表示に反映されます。</p>
-    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/coach-profile">
+    <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/coach-profile" enctype="multipart/form-data">
       <label>名前</label>
       <input name="name" type="text" required value="${esc(member.name)}" autocomplete="off">
       <label>生年月日</label>
@@ -3259,6 +3370,11 @@ function coachProfilePage(team, member, error = "") {
       <label>性別</label>
       <label class="radio-line"><input type="radio" name="sex" value="male" ${member.sex === "male" ? "checked" : ""}> 男</label>
       <label class="radio-line"><input type="radio" name="sex" value="female" ${member.sex === "female" ? "checked" : ""}> 女</label>
+      <label>学年（任意）</label>
+      <select name="grade">
+        ${gradeOptionsHtml(member.grade)}
+      </select>
+      <p class="note">学年は、指導者画面の選手一覧や、管理画面の「学年ごとの平均」の集計に使います。</p>
       <label>競技（任意）</label>
       <select name="sport">
         ${SPORT_PALS.map((s) => `<option value="${s.key}" ${pickedSportKey === s.key ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
@@ -3267,8 +3383,10 @@ function coachProfilePage(team, member, error = "") {
       <label>理想体重（目標体重・任意）</label>
       <input name="ideal_weight" type="number" step="0.1" min="20" max="200" inputmode="decimal" value="${idealWeightOf(member) !== null ? idealWeightOf(member) : ""}" placeholder="例：60.0">
       <p class="note">目標にしたい体重（kg）です。空欄にすると未設定に戻ります。</p>
+      ${facePhotoFieldHtml(team, member, photoId)}
       <button class="btn" type="submit">選手情報を保存する</button>
     </form>
+    ${photoCompressScriptHtml("face-photo-input")}
     <p class="note">生年月日・性別が未登録の選手は、空欄のままでも保存できます。電話番号とパスワードは、ここでは変更しません。</p>
   </div>
   <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a>　<a href="/t/${esc(team.slug)}/coach">← 指導者画面に戻る</a></p>`;
@@ -3328,6 +3446,8 @@ async function deleteMemberCompletely(env, team, member) {
     }
   }
   await env.DB.prepare("DELETE FROM meal_photos WHERE member_id = ?").bind(member.id).run();
+  /* 顔写真も実体（R2／D1）ごと消す（2026-12-03 追加） */
+  await deleteProfilePhoto(env, member.id);
   await env.DB.prepare("DELETE FROM meal_logs WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM records WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM record_values WHERE member_id = ?").bind(member.id).run();
@@ -4464,6 +4584,152 @@ async function deleteMealPhotoObjectsForTeam(env, teamId) {
   }
 }
 
+/* ===== プロフィールの顔写真（2026-12-03 本人追加指示） =====
+   保存先は食事写真と同じ流儀（R2 バインディングがあれば R2、無ければ D1 の BLOB。
+   R2 保存に失敗したら D1 に切り替える）。食事写真との違いは、保存期間による
+   自動削除（3か月）の対象にしないこと（purgeOldMealPhotos は meal_photos だけを
+   対象にするため、顔写真には一切触れない）。配信は必ず認証付きルート
+   （/t/:slug/member/:id/photo）経由とし、R2 の公開URLは作らない */
+async function getProfilePhoto(env, memberId) {
+  return env.DB.prepare("SELECT * FROM profile_photos WHERE member_id = ?").bind(memberId).first();
+}
+
+/* 顔写真の行が「いま見られる実体」を持っているか（R2キーか D1 BLOB のどちらか） */
+function profilePhotoHasEntity(row) {
+  return !!row && (!!row.data || !!(row.r2_key && String(row.r2_key) !== ""));
+}
+
+/* チーム全員分の顔写真の有無（member_id → 写真ID）。指導者一覧のサムネイル用に、
+   バイナリ本体は読まず ID だけを引く */
+async function profilePhotoMap(env, teamId) {
+  const res = await env.DB.prepare(
+    "SELECT id, member_id, CASE WHEN data IS NOT NULL THEN 1 ELSE 0 END AS has_data, CASE WHEN r2_key IS NOT NULL AND r2_key <> '' THEN 1 ELSE 0 END AS has_r2 FROM profile_photos WHERE team_id = ?"
+  ).bind(teamId).all();
+  const map = new Map();
+  for (const r of res.results || []) {
+    if (Number(r.has_data) === 1 || Number(r.has_r2) === 1) map.set(Number(r.member_id), Number(r.id));
+  }
+  return map;
+}
+
+/* 顔写真の保存（1選手1枚。差し替え時は古い実体から消してから保存する） */
+async function storeProfilePhoto(env, teamId, memberId, mime, bytes) {
+  await deleteProfilePhoto(env, memberId);
+  const r2 = env.PHOTOS;
+  if (r2) {
+    const key = `profile-photos/${teamId}/${memberId}/${crypto.randomUUID()}`;
+    try {
+      await r2.put(key, bytes, { httpMetadata: { contentType: mime } });
+      await env.DB.prepare(
+        "INSERT INTO profile_photos (team_id, member_id, mime, size, data, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)"
+      ).bind(teamId, memberId, mime, bytes.length, key, nowIso(), nowIso()).run();
+      return;
+    } catch (e) {
+      /* R2 への保存に失敗したら D1 保存に切り替える */
+    }
+  }
+  await env.DB.prepare(
+    "INSERT INTO profile_photos (team_id, member_id, mime, size, data, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)"
+  ).bind(teamId, memberId, mime, bytes.length, bytes, nowIso(), nowIso()).run();
+}
+
+/* 顔写真の削除（行と R2 の実体をあわせて消す。選手削除・差し替え・写真削除で使う） */
+async function deleteProfilePhoto(env, memberId) {
+  const row = await getProfilePhoto(env, memberId);
+  if (!row) return;
+  if (row.r2_key && env.PHOTOS) { try { await env.PHOTOS.delete(String(row.r2_key)); } catch (e) {} }
+  await env.DB.prepare("DELETE FROM profile_photos WHERE member_id = ?").bind(memberId).run();
+}
+
+/* チーム削除時の顔写真の R2 後片付け（行の削除は呼び出し側で行う） */
+async function deleteProfilePhotoObjectsForTeam(env, teamId) {
+  if (!env.PHOTOS) return;
+  const res = await env.DB.prepare("SELECT r2_key FROM profile_photos WHERE team_id = ? AND r2_key IS NOT NULL AND r2_key <> ''").bind(teamId).all();
+  for (const r of res.results || []) {
+    try { await env.PHOTOS.delete(String(r.r2_key)); } catch (e) {}
+  }
+}
+
+/* 顔写真の配信URL（認証付きルート） */
+function profilePhotoUrl(team, member) {
+  return `/t/${esc(team.slug)}/member/${member.id}/photo`;
+}
+
+/* 顔写真の表示ブロック（個人ページのプロフィール部分用）。未登録の選手は
+   壊れた画像にせず、名前の頭文字の丸（プレースホルダ）で出す */
+function facePhotoBlockHtml(team, member, hasPhoto, size = 72) {
+  if (hasPhoto) {
+    return `<p style="margin:0 0 8px;"><img src="${profilePhotoUrl(team, member)}" alt="${esc(member.name)} さんの顔写真" style="display:block;width:${size}px;height:${size}px;object-fit:cover;border-radius:50%;background:#f3e9dc;"></p>`;
+  }
+  const initial = esc(String(member.name || "?").slice(0, 1));
+  return `<p style="margin:0 0 8px;"><span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:50%;background:#EFE6D8;color:#8A7D6D;font-weight:800;font-size:${Math.round(size / 2.2)}px;">${initial}</span></p>`;
+}
+
+/* 指導者一覧用の小さなサムネイル（名前の横に出して選手を判別しやすくする）。
+   未登録の選手は頭文字の小さな丸で出す */
+function faceThumbHtml(team, member, hasPhoto) {
+  if (hasPhoto) {
+    return `<img src="${profilePhotoUrl(team, member)}" alt="" loading="lazy" style="width:30px;height:30px;object-fit:cover;border-radius:50%;vertical-align:-9px;margin-right:6px;background:#f3e9dc;">`;
+  }
+  const initial = esc(String(member.name || "?").slice(0, 1));
+  return `<span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#EFE6D8;color:#8A7D6D;font-weight:800;font-size:13px;vertical-align:-9px;margin-right:6px;">${initial}</span>`;
+}
+
+/* 顔写真の入力欄（本人のプロフィール設定・指導者の選手情報編集で共用）。
+   photoId は現在の写真の ID（未登録は null） */
+function facePhotoFieldHtml(team, member, photoId) {
+  return `
+      <label>顔写真（任意）</label>
+      ${photoId ? `<p style="margin:4px 0;"><img src="${profilePhotoUrl(team, member)}" alt="現在の顔写真" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:50%;background:#f3e9dc;"></p>
+      <label style="font-weight:400;font-size:14px;"><input type="checkbox" name="remove_photo" value="1" style="width:auto;"> 顔写真を削除する（新しい写真を選ぶと差し替わります）</label>` : `<p class="note" style="margin:4px 0;">顔写真はまだ登録されていません。</p>`}
+      <input id="face-photo-input" name="photo" type="file" accept="image/*">
+      <p class="note" style="margin:4px 0 0;">写真は自動で小さくしてから送ります（長辺1200pxまで）。顔写真は、食事の写真と違い、保存期間による自動削除の対象にはなりません。見られるのは、本人と、自分のチームの指導者と運営だけです。</p>`;
+}
+
+/* アップロード写真のブラウザ側圧縮スクリプト（食事写真と同じ仕組み。
+   対象の file input の id を渡して使う） */
+function photoCompressScriptHtml(inputId) {
+  return `
+  <script>
+  (function () {
+    var input = document.getElementById('${inputId}');
+    if (!input) return;
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      if (!file || !/^image\\//.test(file.type)) return;
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var max = 1200;
+          var w = img.naturalWidth, h = img.naturalHeight;
+          if (!w || !h) { URL.revokeObjectURL(url); return; }
+          var scale = Math.min(1, max / Math.max(w, h));
+          if (scale === 1 && file.type === 'image/jpeg' && file.size < 400000) { URL.revokeObjectURL(url); return; }
+          var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+          var canvas = document.createElement('canvas');
+          canvas.width = cw; canvas.height = ch;
+          var ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch);
+          ctx.drawImage(img, 0, 0, cw, ch);
+          canvas.toBlob(function (blob) {
+            URL.revokeObjectURL(url);
+            if (!blob || blob.size >= file.size) return;
+            try {
+              var dt = new DataTransfer();
+              dt.items.add(new File([blob], 'photo.jpg', { type: 'image/jpeg' }));
+              input.files = dt.files;
+            } catch (e) {}
+          }, 'image/jpeg', 0.82);
+        } catch (e) { URL.revokeObjectURL(url); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); };
+      img.src = url;
+    });
+  })();
+  </script>`;
+}
+
 /* 写真の保存期限の境目（JST の今日から3か月前の日付）。記録日がこの日より前の写真が
    自動削除の対象になる（ちょうど3か月前の日の写真はまだ残す） */
 function mealPhotoCutoffDate() {
@@ -5249,14 +5515,19 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
         </div>`).join("")}
       </div>` : ""}
       <p class="note">目標の設定・振り返りは、測定の入力とは別に、このページからいつでも行えます。</p>`);
+  /* 顔写真（2026-12-03 追加）：プロフィール部分に出す。本人ビュー・指導者ビュー共通。
+     未登録の選手は頭文字のプレースホルダになる（facePhotoBlockHtml） */
+  const facePhotoRow = await getProfilePhoto(env, member.id);
+  const facePhotoBlock = facePhotoBlockHtml(team, member, profilePhotoHasEntity(facePhotoRow), 72);
   let body = "";
   if (notice) body += `<div class="ok">${esc(notice)}</div>`;
   if (coachView) {
     body += `<div class="ok">指導者として閲覧しています。選手本人に見えている内容を、そのまま表示しています。測定などの記録の入力・編集はできません。</div>
     <p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>
     <div class="card" style="margin-bottom:14px;padding:12px 14px;">
+      ${facePhotoBlock}
       <p style="font-size:13px;">パスワード（指導者だけに表示）：${hasCustomPin(member) ? `<b>${esc(member.pw_plain || "")}</b>（自分の好きな数字）` : "電話番号がパスワードです"}</p>
-      <p style="font-size:13px;margin-top:6px;">プロフィール：${hasProfile(member) ? `<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）` : "未登録（生年月日・性別）"}／競技：${memberSportEntry(member) ? `<b>${esc(memberSportLabel(member))}</b>` : "未選択（チームの設定で計算）"}／理想体重：${idealWeightOf(member) !== null ? `<b>${fmt1(idealWeightOf(member))}kg</b>` : "未設定"}</p>
+      <p style="font-size:13px;margin-top:6px;">プロフィール：${hasProfile(member) ? `<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）` : "未登録（生年月日・性別）"}／競技：${memberSportEntry(member) ? `<b>${esc(memberSportLabel(member))}</b>` : "未選択（チームの設定で計算）"}／理想体重：${idealWeightOf(member) !== null ? `<b>${fmt1(idealWeightOf(member))}kg</b>` : "未設定"}／学年：${gradeOf(member) !== null ? `<b>${gradeOf(member)}年</b>` : "未設定"}</p>
       <p class="note" style="margin-top:4px;">本人がパスワードを忘れたときは、この数字を本人に伝えてください。プロフィールは「目安の摂取カロリー」の計算に使います。この表示は、選手本人の画面には出ません。</p>
       <p style="font-size:13px;margin-top:10px;"><a href="/t/${esc(team.slug)}/member/${member.id}/coach-profile">選手情報を編集する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-delete" style="color:#B3261E;">この選手を削除する</a></p>
       <p class="note" style="margin-top:4px;">選手情報（名前・プロフィール）の編集と選手の削除は、指導者だけが行えます。測定記録の編集は、従来どおり選手本人だけが行えます。</p>
@@ -5266,9 +5537,10 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
     body += `<form method="POST" action="/t/${esc(team.slug)}/member-logout" style="text-align:right;"><button type="submit" style="background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:12.5px;font-weight:700;cursor:pointer;">ログアウト</button></form>
     <p class="note">このページは、電話番号でログインした本人だけが見られます。</p>
     <div class="card" style="padding:12px 14px;">
+      ${facePhotoBlock}
       <p style="font-size:13px;">パスワードは、いま <b>${hasCustomPin(member) ? "自分の好きな数字" : "電話番号"}</b> になっています。　<a href="/t/${esc(team.slug)}/member/${member.id}/password">パスワードの設定を変更する</a></p>
-      ${hasProfile(member) ? `<p style="font-size:13px;margin-top:6px;">プロフィール：<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）${memberSportEntry(member) ? `／競技：<b>${esc(memberSportLabel(member))}</b>` : ""}${idealWeightOf(member) !== null ? `／理想体重：<b>${fmt1(idealWeightOf(member))}kg</b>` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを変更する</a></p>
-      <p class="note" style="margin-top:4px;">目安の摂取カロリーの計算に使っています。</p>` : `<p style="font-size:13px;margin-top:6px;">プロフィール（生年月日・性別）が未登録です。登録すると、「目安の摂取カロリー」がより正確に計算できます。　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを登録する</a></p>`}
+      ${hasProfile(member) ? `<p style="font-size:13px;margin-top:6px;">プロフィール：<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）${gradeOf(member) !== null ? `／学年：<b>${gradeOf(member)}年</b>` : ""}${memberSportEntry(member) ? `／競技：<b>${esc(memberSportLabel(member))}</b>` : ""}${idealWeightOf(member) !== null ? `／理想体重：<b>${fmt1(idealWeightOf(member))}kg</b>` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを変更する</a></p>
+      <p class="note" style="margin-top:4px;">目安の摂取カロリーの計算に使っています。</p>` : `<p style="font-size:13px;margin-top:6px;">プロフィール（生年月日・性別）が未登録です。登録すると、「目安の摂取カロリー」がより正確に計算できます。${gradeOf(member) !== null ? `学年は <b>${gradeOf(member)}年</b> で登録されています。` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを登録する</a></p>`}
     </div>`;
   }
   if (!latest) {
@@ -5636,6 +5908,9 @@ async function coachPage(env, team, notice = "", opts = {}) {
     if (condFlags(latestCondByMember.get(mid), recentCondByMember.get(mid)).alert) attentionCount++;
   }
 
+  /* 顔写真の有無（選手一覧のサムネイル用。2026-12-03 追加） */
+  const photoMap = await profilePhotoMap(env, team.id);
+
   /* ===== 選手一覧リスト（主役）：1人1行で、その選手の項目ごとの最新値を並べる ===== */
   let body = notice ? `<div class="ok">${esc(notice)}</div>` : "";
   body += `<h2>選手一覧（最新の測定値）</h2>`;
@@ -5650,7 +5925,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
       const r = latestByMember.get(mid);
       const cl = latestCondByMember.get(mid);
       const fl = condFlags(cl, recentCondByMember.get(mid));
-      const nameCell = `<a class="coach-name" href="/t/${esc(team.slug)}/member/${m.id}">${esc(m.name)}</a>${fl.alert ? `<span class="alert-mark" title="コンディショニングに注意が必要な状態です"> ⚠</span>` : ""}`;
+      const nameCell = `${faceThumbHtml(team, m, photoMap.has(mid))}<a class="coach-name" href="/t/${esc(team.slug)}/member/${m.id}">${esc(m.name)}</a>${fl.alert ? `<span class="alert-mark" title="コンディショニングに注意が必要な状態です"> ⚠</span>` : ""}${gradeOf(m) !== null ? `<span class="rec-meta">${gradeOf(m)}年</span>` : ""}`;
       /* 選手情報の編集・選手の削除への入り口（2026-12-03 本人指示で追加）。
          実際の可否はルート側で hasCoachAccess により再ガードする */
       const opsLinks = `<div style="margin-top:3px;font-size:12px;"><a href="/t/${esc(team.slug)}/member/${m.id}/coach-profile">選手情報を編集</a>　<a href="/t/${esc(team.slug)}/member/${m.id}/coach-delete" style="color:#B3261E;">削除</a></div>`;
@@ -5784,13 +6059,15 @@ async function coachExportLatestCsv(env, team) {
     latestByMember.set(mid, r);
   }
   const itemsByMember = itemLatestByMember(allRecs);
-  const head = ["選手名", "記録回数", "最新の記録日", "身長（cm）", "体重（kg）", "筋肉量（kg）", "体脂肪率（%）", "除脂肪量（kg）", "骨格筋率（%）", "FFMI"];
+  /* 学年の列（2026-12-03 本人指示で追加）：未設定の選手は空欄にする */
+  const gradeCell = (m) => (gradeOf(m) !== null ? gradeOf(m) : "");
+  const head = ["選手名", "学年", "記録回数", "最新の記録日", "身長（cm）", "体重（kg）", "筋肉量（kg）", "体脂肪率（%）", "除脂肪量（kg）", "骨格筋率（%）", "FFMI"];
   const lines = [head.map(csvCell).join(",")];
   for (const m of members) {
     const mid = Number(m.id);
     const r = latestByMember.get(mid);
     if (!r) {
-      lines.push([m.name, 0, "", "", "", "", "", "", "", ""].map(csvCell).join(","));
+      lines.push([m.name, gradeCell(m), 0, "", "", "", "", "", "", "", ""].map(csvCell).join(","));
     } else {
       /* 値は項目ごとの最新値（2026-12-01 本人指示。ダッシュボード・指導者一覧と統一）。
          列構成は変えず、「最新の記録日」は最新回そのものの日付のままにする
@@ -5800,7 +6077,7 @@ async function coachExportLatestCsv(env, team) {
       const items = itemsByMember.get(mid);
       const raw = (key) => { const it = items && items[key]; return it && it.rec ? (it.rec[key] ?? "") : ""; };
       const ffm = items ? items.ffm.val : null;
-      lines.push([m.name, countByMember.get(mid) || 0, fmtDate(r.created_at), raw("height"), raw("weight"), raw("muscle"), raw("fat_pct"), ffm === null ? "" : Math.round(ffm * 10) / 10, raw("smr_pct"), raw("ffmi")].map(csvCell).join(","));
+      lines.push([m.name, gradeCell(m), countByMember.get(mid) || 0, fmtDate(r.created_at), raw("height"), raw("weight"), raw("muscle"), raw("fat_pct"), ffm === null ? "" : Math.round(ffm * 10) / 10, raw("smr_pct"), raw("ffmi")].map(csvCell).join(","));
     }
   }
   return csvDownload(lines, team, "最新一覧", "latest");
@@ -5809,7 +6086,7 @@ async function coachExportLatestCsv(env, team) {
 /* 全記録：1回の記録＝1行（目標・振り返り・のびしろメモを含む） */
 async function coachExportAllCsv(env, team) {
   const res = await env.DB.prepare(
-    `SELECT r.id, r.round, m.name, r.weight, r.muscle, r.fat_pct, r.smr_pct, r.ffmi, r.height, r.prev_rating, r.prev_effort,
+    `SELECT r.id, r.round, m.name, m.grade AS member_grade, r.weight, r.muscle, r.fat_pct, r.smr_pct, r.ffmi, r.height, r.prev_rating, r.prev_effort,
             r.body_goal_type, r.body_goal_value, r.action_goals, r.action_free, r.aspiration, r.lecture_note, r.created_at
      FROM records r JOIN members m ON m.id = r.member_id
      WHERE r.team_id = ? AND COALESCE(m.active, 1) = 1 ORDER BY m.sort ASC, m.id ASC, r.round ASC`
@@ -5818,7 +6095,7 @@ async function coachExportAllCsv(env, team) {
   /* チーム共通の追加項目は、末尾に列を足す（既存の列の並びは変えない。2026-11-27） */
   const measureItems = await teamMeasureItems(env, team.id);
   const valuesMap = await teamRecordValuesMap(env, team.id);
-  const head = ["選手名", "回", "日付", "身長（cm）", "体重（kg）", "筋肉量（kg）", "体脂肪率（%）", "除脂肪量（kg）", "骨格筋率（%）", "FFMI", "前回目標の達成度", "振り返り（工夫したこと）", "目標", "達成したらどうなりたいか", "のびしろメモ",
+  const head = ["選手名", "学年", "回", "日付", "身長（cm）", "体重（kg）", "筋肉量（kg）", "体脂肪率（%）", "除脂肪量（kg）", "骨格筋率（%）", "FFMI", "前回目標の達成度", "振り返り（工夫したこと）", "目標", "達成したらどうなりたいか", "のびしろメモ",
     ...measureItems.map((it) => it.unit ? `${it.name}（${it.unit}）` : it.name)];
   const lines = [head.map(csvCell).join(",")];
   for (const r of rows) {
@@ -5828,8 +6105,10 @@ async function coachExportAllCsv(env, team) {
     /* 除脂肪量は体重・体脂肪率からの自動計算（小数第1位まで）。計算できない場合は空欄 */
     const ffm = ffmOf(r);
     const vm = valuesMap.get(Number(r.id));
+    /* 学年（2026-12-03 追加）：未設定の選手は空欄にする */
+    const gv = gradeOf({ grade: r.member_grade });
     lines.push([
-      r.name, r.round, fmtDate(r.created_at), r.height, r.weight, r.muscle, r.fat_pct, ffm === null ? "" : Math.round(ffm * 10) / 10, r.smr_pct, r.ffmi,
+      r.name, gv !== null ? gv : "", r.round, fmtDate(r.created_at), r.height, r.weight, r.muscle, r.fat_pct, ffm === null ? "" : Math.round(ffm * 10) / 10, r.smr_pct, r.ffmi,
       rating, r.prev_effort, goal, r.aspiration, r.lecture_note,
       ...measureItems.map((it) => (vm && vm.has(Number(it.id)) ? vm.get(Number(it.id)) : "")),
     ].map(csvCell).join(","));
@@ -5842,15 +6121,17 @@ async function coachExportAllCsv(env, team) {
    痛い部位・メモの列は 2026-11-23 に追加（過去の記録は空欄で出る） */
 async function coachExportConditioningCsv(env, team) {
   const res = await env.DB.prepare(
-    `SELECT c.log_date, c.sleep_hours, c.fatigue, c.pain, c.pain_note, m.name
+    `SELECT c.log_date, c.sleep_hours, c.fatigue, c.pain, c.pain_note, m.name, m.grade AS member_grade
      FROM conditioning_logs c JOIN members m ON m.id = c.member_id
      WHERE c.team_id = ? AND COALESCE(m.active, 1) = 1 ORDER BY m.sort ASC, m.id ASC, c.log_date ASC, c.id ASC`
   ).bind(team.id).all();
   const rows = res.results || [];
-  const head = ["選手名", "日付", "睡眠時間（時間）", "疲労感（1〜10）", "体の痛み（1〜10）", "痛い部位・メモ"];
+  const head = ["選手名", "学年", "日付", "睡眠時間（時間）", "疲労感（1〜10）", "体の痛み（1〜10）", "痛い部位・メモ"];
   const lines = [head.map(csvCell).join(",")];
   for (const r of rows) {
-    lines.push([r.name, fmtLogDate(r.log_date), r.sleep_hours ?? "", r.fatigue ?? "", r.pain ?? "", r.pain_note ?? ""].map(csvCell).join(","));
+    /* 学年（2026-12-03 追加）：未設定の選手は空欄にする */
+    const gv = gradeOf({ grade: r.member_grade });
+    lines.push([r.name, gv !== null ? gv : "", fmtLogDate(r.log_date), r.sleep_hours ?? "", r.fatigue ?? "", r.pain ?? "", r.pain_note ?? ""].map(csvCell).join(","));
   }
   return csvDownload(lines, team, "コンディショニング記録", "conditioning");
 }
@@ -5967,6 +6248,8 @@ async function handleTeam(env, request, url, path) {
          保存されれば、その競技の標準PALで目安の摂取カロリーを計算する */
       const pickedSport = SPORT_PALS.find((s) => s.key === String(f.sport || ""));
       const sport = pickedSport ? pickedSport.key : "";
+      /* 学年は任意項目（2026-12-03 追加）：1〜3年のときだけ保存し、それ以外は未設定（NULL） */
+      const grade = gradeFromInput(f.grade);
       const dup = await env.DB.prepare("SELECT id FROM members WHERE team_id = ? AND name = ?").bind(team.id, name).first();
       if (dup) return html(registerPage(team, "その名前はすでに登録されています。登録済みの方は、電話番号でログインしてください。分からない場合は運営にお知らせください。"), 400);
       /* パスワードの決め方：phone＝電話番号がパスワード（従来型）／custom＝自分の好きな数字（数字のみ4〜12桁） */
@@ -5986,8 +6269,8 @@ async function handleTeam(env, request, url, path) {
       const salt = randomHex(16);
       const hash = await hashPhone(phone, salt);
       const ins = await env.DB.prepare(
-        "INSERT INTO members (team_id, name, sort, phone_salt, phone_hash, phone_last4, pw_salt, pw_hash, pw_plain, birthdate, sex, sport, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)"
-      ).bind(team.id, name, (cur ? cur.mx : 0) + 1, salt, hash, phone.slice(-4), pwSalt, pwHash, pwPlain, birthdate, sex, sport, nowIso()).run();
+        "INSERT INTO members (team_id, name, sort, phone_salt, phone_hash, phone_last4, pw_salt, pw_hash, pw_plain, birthdate, sex, sport, grade, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)"
+      ).bind(team.id, name, (cur ? cur.mx : 0) + 1, salt, hash, phone.slice(-4), pwSalt, pwHash, pwPlain, birthdate, sex, sport, grade, nowIso()).run();
       const memberId = ins.meta.last_row_id;
       const token = await createSession(env, "member", team.id, memberId);
       return redirect(`/t/${team.slug}/member/${memberId}?msg=${encodeURIComponent("登録しました。こちらがあなたの個人ページです")}`,
@@ -6215,13 +6498,21 @@ async function handleTeam(env, request, url, path) {
       if (ownMemberId && ownMemberId !== Number(member.id)) return html(memberForbiddenPage(team, ownMemberId), 403);
       return redirect(`/t/${team.slug}/member/${member.id}`);
     }
-    if (method === "GET") return html(profileSettingsPage(team, member));
+    /* 現在の顔写真（フォームのプレビュー・エラー時の再表示用） */
+    const curPhotoRow = await getProfilePhoto(env, member.id);
+    const curPhotoId = profilePhotoHasEntity(curPhotoRow) ? Number(curPhotoRow.id) : null;
+    if (method === "GET") return html(profileSettingsPage(team, member, "", curPhotoId));
     if (method === "POST") {
-      const f = await readForm(request);
+      /* 顔写真を含むため multipart で受け、readForm ではなく formData を直接読む（食事記録と同じ） */
+      const fd = await request.formData();
+      const f = formFields(fd);
+      const file = fd.get("photo");
+      const hasFile = !!file && typeof file !== "string" && Number(file.size) > 0;
+      const fileError = hasFile ? mealPhotoFileError(file) : "";
       const birthdate = String(f.birthdate || "").trim();
       const sex = String(f.sex || "");
-      if (!isValidBirthdate(birthdate)) return html(profileSettingsPage(team, member, "生年月日を正しく入力してください。"), 400);
-      if (sex !== "male" && sex !== "female") return html(profileSettingsPage(team, member, "性別を選んでください。"), 400);
+      if (!isValidBirthdate(birthdate)) return html(profileSettingsPage(team, member, "生年月日を正しく入力してください。", curPhotoId), 400);
+      if (sex !== "male" && sex !== "female") return html(profileSettingsPage(team, member, "性別を選んでください。", curPhotoId), 400);
       /* 競技は任意項目：SPORT_PALS のキーでなければ未保存（空）として扱い、
          その場合はチーム設定のPALで計算する（従来どおり） */
       const picked = SPORT_PALS.find((s) => s.key === String(f.sport || ""));
@@ -6233,11 +6524,22 @@ async function handleTeam(env, request, url, path) {
       if (iwRaw !== "") {
         idealWeight = num(iwRaw);
         if (idealWeight === null || idealWeight < 20 || idealWeight > 200) {
-          return html(profileSettingsPage(team, member, "理想体重は20〜200kgの範囲で入力してください（空欄にすると未設定に戻ります）。"), 400);
+          return html(profileSettingsPage(team, member, "理想体重は20〜200kgの範囲で入力してください（空欄にすると未設定に戻ります）。", curPhotoId), 400);
         }
         idealWeight = Math.round(idealWeight * 10) / 10;
       }
-      await env.DB.prepare("UPDATE members SET birthdate = ?, sex = ?, sport = ?, ideal_weight = ? WHERE id = ?").bind(birthdate, sex, sport, idealWeight, member.id).run();
+      if (fileError) return html(profileSettingsPage(team, member, fileError, curPhotoId), 400);
+      /* 学年は任意項目（2026-12-03 追加）：1〜3年のときだけ保存し、それ以外は未設定（NULL） */
+      const grade = gradeFromInput(f.grade);
+      await env.DB.prepare("UPDATE members SET birthdate = ?, sex = ?, sport = ?, ideal_weight = ?, grade = ? WHERE id = ?").bind(birthdate, sex, sport, idealWeight, grade, member.id).run();
+      /* 顔写真（2026-12-03 追加）：新しい写真が選ばれていれば差し替え（古い実体は
+         storeProfilePhoto 内で消す）、削除チェックがあれば実体ごと消す */
+      if (hasFile) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await storeProfilePhoto(env, team.id, member.id, String(file.type || "image/jpeg"), bytes);
+      } else if (String(fd.get("remove_photo") || "") === "1") {
+        await deleteProfilePhoto(env, member.id);
+      }
       return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent("プロフィールを保存しました")}`);
     }
   }
@@ -6257,14 +6559,22 @@ async function handleTeam(env, request, url, path) {
       if (ownMemberId) return redirect(`/t/${team.slug}/member/${member.id}/profile`);
       return redirect(`/t/${team.slug}/coach-login`);
     }
-    if (method === "GET") return html(coachProfilePage(team, member));
+    /* 現在の顔写真（フォームのプレビュー・エラー時の再表示用） */
+    const curPhotoRow = await getProfilePhoto(env, member.id);
+    const curPhotoId = profilePhotoHasEntity(curPhotoRow) ? Number(curPhotoRow.id) : null;
+    if (method === "GET") return html(coachProfilePage(team, member, "", curPhotoId));
     if (method === "POST") {
-      const f = await readForm(request);
+      /* 顔写真を含むため multipart で受け、readForm ではなく formData を直接読む */
+      const fd = await request.formData();
+      const f = formFields(fd);
+      const file = fd.get("photo");
+      const hasFile = !!file && typeof file !== "string" && Number(file.size) > 0;
+      const fileError = hasFile ? mealPhotoFileError(file) : "";
       const name = String(f.name || "").trim();
-      if (!name) return html(coachProfilePage(team, member, "名前を入力してください。"), 400);
+      if (!name) return html(coachProfilePage(team, member, "名前を入力してください。", curPhotoId), 400);
       if (name !== member.name) {
         const dup = await env.DB.prepare("SELECT id FROM members WHERE team_id = ? AND name = ? AND id != ?").bind(team.id, name, member.id).first();
-        if (dup) return html(coachProfilePage(team, member, "その名前は、同じチームの別の選手がすでに使っています。"), 400);
+        if (dup) return html(coachProfilePage(team, member, "その名前は、同じチームの別の選手がすでに使っています。", curPhotoId), 400);
       }
       /* 生年月日・性別は、入力がある場合だけ検証して更新する（未登録の選手に
          無理に登録させないため）。片方だけの入力はエラーにする */
@@ -6273,8 +6583,8 @@ async function handleTeam(env, request, url, path) {
       const bdIn = String(f.birthdate || "").trim();
       const sexIn = String(f.sex || "");
       if (bdIn !== "" || sexIn !== "") {
-        if (!isValidBirthdate(bdIn)) return html(coachProfilePage(team, member, "生年月日を正しく入力してください。"), 400);
-        if (sexIn !== "male" && sexIn !== "female") return html(coachProfilePage(team, member, "性別を選んでください。"), 400);
+        if (!isValidBirthdate(bdIn)) return html(coachProfilePage(team, member, "生年月日を正しく入力してください。", curPhotoId), 400);
+        if (sexIn !== "male" && sexIn !== "female") return html(coachProfilePage(team, member, "性別を選んでください。", curPhotoId), 400);
         birthdate = bdIn;
         sex = sexIn;
       }
@@ -6286,11 +6596,21 @@ async function handleTeam(env, request, url, path) {
       if (iwRaw !== "") {
         idealWeight = num(iwRaw);
         if (idealWeight === null || idealWeight < 20 || idealWeight > 200) {
-          return html(coachProfilePage(team, member, "理想体重は20〜200kgの範囲で入力してください（空欄にすると未設定に戻ります）。"), 400);
+          return html(coachProfilePage(team, member, "理想体重は20〜200kgの範囲で入力してください（空欄にすると未設定に戻ります）。", curPhotoId), 400);
         }
         idealWeight = Math.round(idealWeight * 10) / 10;
       }
-      await env.DB.prepare("UPDATE members SET name = ?, birthdate = ?, sex = ?, sport = ?, ideal_weight = ? WHERE id = ?").bind(name, birthdate, sex, sport, idealWeight, member.id).run();
+      if (fileError) return html(coachProfilePage(team, member, fileError, curPhotoId), 400);
+      /* 学年は任意項目（2026-12-03 追加）：1〜3年のときだけ保存し、それ以外は未設定（NULL） */
+      const grade = gradeFromInput(f.grade);
+      await env.DB.prepare("UPDATE members SET name = ?, birthdate = ?, sex = ?, sport = ?, ideal_weight = ?, grade = ? WHERE id = ?").bind(name, birthdate, sex, sport, idealWeight, grade, member.id).run();
+      /* 顔写真（2026-12-03 追加）：指導者からも登録・変更・削除できる（本人側と同じ扱い） */
+      if (hasFile) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await storeProfilePhoto(env, team.id, member.id, String(file.type || "image/jpeg"), bytes);
+      } else if (String(fd.get("remove_photo") || "") === "1") {
+        await deleteProfilePhoto(env, member.id);
+      }
       return redirect(`/t/${team.slug}/member/${member.id}?msg=${encodeURIComponent("選手情報を保存しました")}`);
     }
   }
@@ -6719,6 +7039,50 @@ async function handleTeam(env, request, url, path) {
     }
     const photo = await getMealPhoto(env, member.id, Number(mph[2]));
     if (!photo || photo.purged_at) return html("Not found", 404);
+    if (photo.r2_key && env.PHOTOS) {
+      const obj = await env.PHOTOS.get(String(photo.r2_key)).catch(() => null);
+      if (obj) {
+        return new Response(obj.body, {
+          status: 200,
+          headers: {
+            "Content-Type": String(photo.mime || "image/jpeg"),
+            "Content-Length": String(obj.size),
+            "Cache-Control": "private, max-age=3600",
+          },
+        });
+      }
+    }
+    if (!photo.data) return html("Not found", 404);
+    const bytes = photo.data instanceof Uint8Array ? photo.data : new Uint8Array(photo.data);
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": String(photo.mime || "image/jpeg"),
+        "Content-Length": String(bytes.length),
+        "Cache-Control": "private, max-age=3600",
+      },
+    });
+  }
+
+  /* プロフィールの顔写真配信（認証付き。2026-12-03 追加）。開けるのは本人の
+     セッション（または管理者）と、自チームの指導者ビューだけ（食事写真と同じ認可）。
+     保存先は R2（r2_key）が主で、バインディングが無い環境では D1 の BLOB から読む。
+     R2 の公開URLは作らず、必ずこの認証付きルートを通す。
+     顔写真は保存期間による自動削除の対象ではないため、purge の確認はしない */
+  const pph = rest.match(/^\/member\/(\d+)\/photo$/);
+  if (pph && method === "GET") {
+    const member = await getMember(env, team.id, Number(pph[1]));
+    if (!member) return html("Not found", 404);
+    if (Number(member.active ?? 1) === 0 && !adminFlag) return html(memberDisabledPage(team), 404);
+    const canView = (await memberAccess(env, request, team, member)) || (await hasCoachAccess(env, request, team));
+    if (!canView) {
+      if (ownMemberId && ownMemberId !== Number(member.id)) {
+        return html(memberForbiddenPage(team, ownMemberId), 403);
+      }
+      return redirect(`/t/${team.slug}/member/${member.id}`);
+    }
+    const photo = await getProfilePhoto(env, member.id);
+    if (!profilePhotoHasEntity(photo)) return html("Not found", 404);
     if (photo.r2_key && env.PHOTOS) {
       const obj = await env.PHOTOS.get(String(photo.r2_key)).catch(() => null);
       if (obj) {
