@@ -3,6 +3,8 @@
 // テーブルは初回アクセス時に自動作成。
 // 仕様の正: ~/workspace/tairyu_club/goal_sheet_design.md / model_template.md
 // デザイン確定版: prototype/index_v12.html（柔らかいオレンジ #F2A65A、文字色チャコール #2B2622 1色、黒背景のみ白文字）
+// 神戸国際専用版の配色（2026-12-04 本人確認・了承済み）：ボタン類はロゴのネイビー #13007D に変更し、
+// オレンジは見出し帯のライン・ヘッダー下線・タイムライン等の差し色だけに残す。淡色の面はネイビー系の淡色に置換。
 //
 // 管理者パスワードはコードに平文で書かない:
 //   - 初回アクセス時に /admin/setup で管理者を作成（PBKDF2 ハッシュを DB に保存）
@@ -646,8 +648,8 @@ const APP_MANIFEST = {
   start_url: "/",
   scope: "/",
   display: "standalone",
-  background_color: "#FDF9F4",
-  theme_color: "#F2A65A",
+  background_color: "#F8F8FB",
+  theme_color: "#13007D",
   icons: [
     { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
     { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -2166,7 +2168,7 @@ function parseActionGoals(json) {
 /* ================= 画面テンプレート ================= */
 
 const CSS = `
-:root{--orange:#F2A65A;--orange-deep:#DE8A3D;--orange-light:#FEF3E4;--orange-pale:#FDEED9;--black:#2B2622;--line:#EFE6DB;--bg:#FFFFFF;}
+:root{--orange:#F2A65A;--orange-deep:#DE8A3D;--orange-light:#F1F1F8;--orange-pale:#E7E7F2;--navy:#13007D;--navy-border:#C3C3DC;--black:#2B2622;--line:#E3E3EC;--bg:#FFFFFF;}
 *{box-sizing:border-box;margin:0;padding:0;}
 body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:var(--bg);color:#2B2622;line-height:1.6;}
 .wrap{max-width:480px;margin:0 auto;padding:0 16px 48px;}
@@ -2174,7 +2176,7 @@ body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;backgroun
 header{background:#fff;color:#2B2622;padding:20px 20px 16px;border-bottom:3px solid var(--orange);margin:0 -16px 20px;}
 header .brand{font-family:"Arial Black","Hiragino Kaku Gothic ProN",sans-serif;font-style:italic;font-weight:900;font-size:30px;letter-spacing:.02em;line-height:1.15;}
 header p{font-size:13px;margin-top:4px;}
-.badge{display:inline-block;background:var(--orange);color:#2B2622;font-size:11px;font-weight:800;padding:4px 12px;border-radius:4px;margin-bottom:10px;transform:skewX(-8deg);}
+.badge{display:inline-block;background:var(--navy);color:#fff;font-size:11px;font-weight:800;padding:4px 12px;border-radius:4px;margin-bottom:10px;transform:skewX(-8deg);}
 h2{font-size:17px;font-weight:900;margin:26px 0 10px;padding:7px 12px;background:linear-gradient(90deg,var(--orange) 0 10px,var(--orange-pale) 10px);clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,0 100%);}
 h2.sample{font-size:11px;font-weight:700;}
 .card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:14px;}
@@ -2182,26 +2184,26 @@ h2.sample{font-size:11px;font-weight:700;}
 .card.dark.note{color:#fff;}
 label{display:block;font-size:13px;font-weight:700;margin:14px 0 6px;}
 label:first-child{margin-top:0;}
-input,select,textarea{width:100%;border:1px solid #D8D0C8;border-radius:10px;padding:11px 12px;font-size:15px;background:#fff;font-family:inherit;color:#2B2622;}
+input,select,textarea{width:100%;border:1px solid #D2D2DC;border-radius:10px;padding:11px 12px;font-size:15px;background:#fff;font-family:inherit;color:#2B2622;}
 .row{display:flex;gap:10px;}.row>div{flex:1;}
 .chips{display:flex;flex-wrap:wrap;gap:8px;}
-.chip{display:inline-block;border:1.5px solid #F6C189;background:var(--orange-light);font-size:13px;font-weight:700;padding:7px 12px;border-radius:999px;cursor:pointer;}
+.chip{display:inline-block;border:1.5px solid var(--navy-border);background:var(--orange-light);font-size:13px;font-weight:700;padding:7px 12px;border-radius:999px;cursor:pointer;}
 .chip input{width:auto;margin-right:4px;}
 .chart-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
-.chart-tab{border:1.5px solid #F6C189;background:var(--orange-light);color:#2B2622;font-family:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:999px;cursor:pointer;}
-.chart-tab.active{background:var(--orange);border-color:var(--orange-deep);font-weight:800;}
+.chart-tab{border:1.5px solid var(--navy-border);background:var(--orange-light);color:#2B2622;font-family:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:999px;cursor:pointer;}
+.chart-tab.active{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:800;}
 .tchart-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
-.tchart-tab{border:1.5px solid #F6C189;background:var(--orange-light);color:#2B2622;font-family:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:999px;cursor:pointer;}
-.tchart-tab.active{background:var(--orange);border-color:var(--orange-deep);font-weight:800;}
-.more-btn{display:block;width:100%;margin-top:12px;background:var(--orange-light);border:1.5px solid #F6C189;color:#2B2622;font-family:inherit;font-size:13.5px;font-weight:700;padding:10px 14px;border-radius:999px;cursor:pointer;}
+.tchart-tab{border:1.5px solid var(--navy-border);background:var(--orange-light);color:#2B2622;font-family:inherit;font-size:13px;font-weight:700;padding:7px 14px;border-radius:999px;cursor:pointer;}
+.tchart-tab.active{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:800;}
+.more-btn{display:block;width:100%;margin-top:12px;background:var(--orange-light);border:1.5px solid var(--navy-border);color:#2B2622;font-family:inherit;font-size:13.5px;font-weight:700;padding:10px 14px;border-radius:999px;cursor:pointer;}
 .more-hidden{display:none !important;}
-.btn{display:block;width:100%;background:var(--orange);color:#2B2622;text-align:center;font-weight:800;font-size:16px;padding:15px;border-radius:8px;margin-top:18px;border:none;cursor:pointer;text-decoration:none;}
-.btn.orange{background:var(--orange);color:#2B2622;}
+.btn{display:block;width:100%;background:var(--navy);color:#fff;text-align:center;font-weight:800;font-size:16px;padding:15px;border-radius:8px;margin-top:18px;border:none;cursor:pointer;text-decoration:none;}
+.btn.orange{background:var(--navy);color:#fff;}
 .note{font-size:12px;margin-top:8px;}
 .error{background:#FDECEA;border:1px solid #E5A19B;border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:12px;}
-.ok{background:var(--orange-light);border:1px solid var(--orange);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:12px;font-weight:700;}
+.ok{background:var(--orange-light);border:1px solid var(--navy);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:12px;font-weight:700;}
 .num{font-size:24px;font-weight:900;}.num small{font-size:12px;font-weight:700;}
-.grid3{display:flex;gap:10px;text-align:center;}.grid3>div{flex:1;background:#fff;border:1.5px solid var(--line);border-top:6px solid var(--orange);border-radius:6px;padding:12px 4px;}
+.grid3{display:flex;gap:10px;text-align:center;}.grid3>div{flex:1;background:#fff;border:1.5px solid var(--line);border-top:6px solid var(--navy);border-radius:6px;padding:12px 4px;}
 .delta{font-weight:800;font-size:12px;}
 table{width:100%;border-collapse:collapse;font-size:13px;}
 th,td{padding:8px 5px;border-bottom:1px solid var(--line);text-align:right;}
@@ -2215,7 +2217,7 @@ table.left th,table.left td{text-align:left;}
 .tl-item{margin-bottom:18px;position:relative;}
 .tl-item::before{content:"";position:absolute;left:-27px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--orange);border:2px solid #fff;}
 .tl-date{font-size:12px;font-weight:800;}
-.goal-now{background:var(--orange-light);border:1.5px solid var(--orange);border-radius:12px;padding:14px;}
+.goal-now{background:var(--orange-light);border:1.5px solid var(--navy);border-radius:12px;padding:14px;}
 .stars{font-size:18px;letter-spacing:3px;}
 .radio-line{display:flex;align-items:center;gap:8px;font-size:14px;padding:6px 0;}
 .radio-line input{width:auto;}
@@ -2223,11 +2225,11 @@ table.left th,table.left td{text-align:left;}
    各数字に段階の言葉を付けると見づらいため、数字だけのボタンにし、言葉の目安は
    1・5・10 の3か所だけ、各数字の下に小さく添える */
 .scale-opts{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;}
-.scale-opt{display:inline-flex;align-items:center;justify-content:center;min-width:42px;padding:8px 6px;margin:0;border:1.5px solid #F6C189;background:var(--orange-light);border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;}
+.scale-opt{display:inline-flex;align-items:center;justify-content:center;min-width:42px;padding:8px 6px;margin:0;border:1.5px solid var(--navy-border);background:var(--orange-light);border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;}
 .scale-opt input{width:auto;margin:0 4px 0 0;padding:0;}
-.scale-opt:has(input:checked){background:var(--orange);border-color:var(--orange-deep);font-weight:800;}
+.scale-opt:has(input:checked){background:var(--navy);border-color:var(--navy);color:#fff;font-weight:800;}
 .scale-item{display:inline-flex;flex-direction:column;align-items:center;gap:2px;}
-.scale-word{font-size:10.5px;color:#8A7D6D;white-space:nowrap;}
+.scale-word{font-size:10.5px;color:#767684;white-space:nowrap;}
 a{color:#2B2622;}
 footer{text-align:center;font-size:11.5px;margin-top:30px;}
 .member-link{display:flex;justify-content:space-between;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin-bottom:10px;text-decoration:none;font-weight:700;}
@@ -2257,12 +2259,12 @@ table.coach-list td.cell-alert{background:#FDECEA;color:#B3261E;font-weight:800;
 .alert-mark{color:#B3261E;font-weight:900;}
 .attention-line{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#FDECEA;color:#B3261E;font-weight:800;font-size:14px;}
 .coach-name{font-weight:800;text-decoration:none;border-bottom:2px solid var(--orange);}
-.rec-meta{display:block;font-size:10.5px;font-weight:400;color:#8A7D6D;}
+.rec-meta{display:block;font-size:10.5px;font-weight:400;color:#767684;}
 .rec-meta.not-yet{color:#B03A2E;font-weight:700;}
 .guide-divider{display:flex;align-items:center;gap:12px;margin:46px 2px 16px;}
 .guide-divider::before,.guide-divider::after{content:"";flex:1;border-top:2px solid var(--orange);}
 .guide-divider span{background:var(--black);color:#fff;font-size:12.5px;font-weight:800;padding:6px 14px;border-radius:999px;letter-spacing:.04em;white-space:nowrap;}
-.guide-zone{background:#F5EFE4;border:1px solid #EADFCB;border-radius:16px;padding:20px 14px 4px;margin-bottom:8px;}
+.guide-zone{background:#F4F4F9;border:1px solid #E0E0EE;border-radius:16px;padding:20px 14px 4px;margin-bottom:8px;}
 .guide-zone>h2:first-child{margin-top:0;}
 .hero-note{text-align:center;margin:2px 0 0;}
 .hero-note svg{width:min(215px,62vw);height:auto;display:inline-block;}
@@ -2274,25 +2276,25 @@ html{scroll-behavior:smooth;}
 .en{font-family:"Arial Black","Hiragino Kaku Gothic ProN",sans-serif;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:900;}
 .dash-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:linear-gradient(90deg,var(--orange) 0 10px,var(--orange-pale) 10px);padding:9px 12px;clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,0 100%);margin-bottom:14px;}
 .dash-head .t{font-size:17px;font-weight:900;}
-.dash-head .date{margin-left:auto;background:#fff;border:1.5px solid var(--orange);font-size:11.5px;font-weight:800;padding:2px 10px;border-radius:4px;transform:skewX(-8deg);}
+.dash-head .date{margin-left:auto;background:#fff;border:1.5px solid var(--navy);font-size:11.5px;font-weight:800;padding:2px 10px;border-radius:4px;transform:skewX(-8deg);}
 .dash-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;}
-.dash-stats>div{background:#fff;border:1.5px solid var(--line);border-top:6px solid var(--orange);border-radius:6px;padding:12px 4px;}
+.dash-stats>div{background:#fff;border:1.5px solid var(--line);border-top:6px solid var(--navy);border-radius:6px;padding:12px 4px;}
 .dash-stats>div.hot{background:var(--orange-pale);}
 .dash .btn{box-shadow:5px 5px 0 rgba(43,38,34,.85);}
-.comment-chip{display:flex;gap:10px;align-items:flex-start;background:#FFF7EA;border:1.5px solid var(--orange);border-radius:12px;padding:10px 12px;margin-bottom:12px;text-decoration:none;color:#2B2622;}
-.comment-chip .dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--orange-deep);margin-top:6px;}
+.comment-chip{display:flex;gap:10px;align-items:flex-start;background:#F4F4FA;border:1.5px solid var(--navy);border-radius:12px;padding:10px 12px;margin-bottom:12px;text-decoration:none;color:#2B2622;}
+.comment-chip .dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--navy);margin-top:6px;}
 .comment-chip .t1{font-size:12px;font-weight:800;color:#2B2622;}
 .comment-chip .t2{font-size:13px;font-weight:700;}
 .dash-cal{background:var(--orange-light);border-radius:12px;padding:12px 14px;margin-top:12px;}
 .dash-cal .dash-h{font-size:14.5px;font-weight:800;}
-.goal-card{background:#fff;border:1.5px solid var(--line);border-left:8px solid var(--orange);border-radius:8px;padding:12px 14px;margin-top:10px;}
+.goal-card{background:#fff;border:1.5px solid var(--line);border-left:8px solid var(--navy);border-radius:8px;padding:12px 14px;margin-top:10px;}
 .goal-card .gt{font-size:14px;font-weight:800;color:#2B2622;}
 .goal-card .gb{font-size:20px;font-weight:800;margin-top:4px;line-height:1.5;}
 .acc{border:1.5px solid var(--line);border-radius:8px;background:#fff;margin-bottom:12px;overflow:hidden;}
 .acc-head{width:100%;appearance:none;-webkit-appearance:none;border:none;background:#fff;font-family:inherit;color:#2B2622;display:flex;align-items:center;gap:10px;padding:14px 16px;cursor:pointer;text-align:left;}
-.acc-head .slash{flex:none;width:16px;height:22px;background:var(--orange);clip-path:polygon(55% 0,100% 0,45% 100%,0 100%);}
+.acc-head .slash{flex:none;width:16px;height:22px;background:var(--navy);clip-path:polygon(55% 0,100% 0,45% 100%,0 100%);}
 .acc-head .ttl{font-size:16px;font-weight:800;flex:1;}
-.acc-head .hint{font-size:11px;color:#6B6157;white-space:nowrap;}
+.acc-head .hint{font-size:11px;color:#5D5D68;white-space:nowrap;}
 .acc-head .cnt{background:var(--orange-light);color:#2B2622;font-size:11px;font-weight:800;border-radius:999px;padding:1px 8px;white-space:nowrap;}
 .acc-head .chev{font-size:15px;color:#2B2622;font-weight:900;transition:transform .2s;}
 .acc.open .acc-head .chev{transform:rotate(180deg);}
@@ -2303,12 +2305,12 @@ html.js .acc:not(.open) .acc-body{display:none;}
 .hero{position:relative;margin:0 -16px 22px;padding:26px 20px 26px;overflow:hidden;}
 .hero .teamlogo{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 auto 20px;max-width:560px;box-shadow:0 2px 10px rgba(43,38,34,.08);text-align:center;}
 .hero .teamlogo img{display:block;width:100%;height:auto;margin:0 auto;}
-.hero .tag{display:inline-block;background:var(--orange);padding:6px 16px;transform:skewX(-10deg);}
+.hero .tag{display:inline-block;background:var(--navy);color:#fff;padding:6px 16px;transform:skewX(-10deg);}
 .hero .tag span{display:inline-block;transform:skewX(10deg);font-weight:900;font-size:13px;letter-spacing:.1em;}
 .hero .brand{font-family:"Arial Black","Hiragino Kaku Gothic ProN",sans-serif;font-style:italic;font-weight:900;font-size:50px;line-height:1.12;letter-spacing:.01em;margin-top:14px;}
 .hero .en{margin-top:8px;}
 .hero .lead{font-size:19px;font-weight:800;line-height:1.65;margin-top:16px;}
-.hero .lead .u{background:linear-gradient(transparent 62%,#FBD9AC 62%);}
+.hero .lead .u{background:linear-gradient(transparent 62%,#D5D5EE 62%);}
 .hero .kw{display:flex;gap:16px;flex-wrap:wrap;margin-top:18px;}
 .hero .kw .k .en{font-size:13px;letter-spacing:.06em;margin-top:0;}
 .hero .kw .k .jp{font-size:12px;font-weight:700;margin-top:1px;}
@@ -2742,7 +2744,7 @@ return `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#F2A65A">
+<meta name="theme-color" content="#13007D">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="のびしろノート">
@@ -2800,7 +2802,7 @@ return `
 <div style="font-weight:900;font-size:19px;margin-bottom:6px;">Recovery Pro</div>
 <img src="/img/recovery-pro.jpg" alt="Recovery Pro 商品写真（500g）" loading="lazy" style="display:block;width:100%;max-width:300px;height:auto;margin:8px auto 12px;border-radius:12px;background:#fff;">
 <p style="font-size:13.5px;">練習後のリカバリーをサポートする、管理栄養士 上萩が開発したリカバリーサプリメントです。グルタミン 5,040mg × クエン酸 4,200mg 配合（500g・約23食分）。</p>
-<a href="https://mealpower.base.shop/items/122070353" style="display:block;background:var(--orange);color:#2B2622;text-align:center;font-weight:800;font-size:15.5px;padding:14px;border-radius:12px;margin-top:14px;text-decoration:none;">Recovery Proを購入する（¥4,980）</a>
+<a href="https://mealpower.base.shop/items/122070353" style="display:block;background:var(--navy);color:#fff;text-align:center;font-weight:800;font-size:15.5px;padding:14px;border-radius:12px;margin-top:14px;text-decoration:none;">Recovery Proを購入する（¥4,980）</a>
 <p style="font-size:12.5px;margin-top:12px;text-align:center;">
 <a href="https://mealpower.base.shop/items/127798353" style="color:#fff;">2個セット</a>
 </p>
@@ -2915,7 +2917,7 @@ function adminTeamCreatedPage(team, code, coachCode, origin) {
     <p style="font-size:14.5px;">チーム名：<b>${esc(team.name)}</b></p>
     <p style="font-size:14.5px;">チーム種別：<b>${teamTypeLabel(team)}</b>${isStandaloneTeam(team) ? "（のびしろノート単体利用。個人ページにクーポンと栄養相談プランは表示されません）" : "（個人ページにサポートチーム割クーポンを表示します）"}</p>
     <p style="font-size:14.5px;">チームページURL：<a href="${esc(teamUrl)}" target="_blank">${esc(teamUrl)}</a></p>
-    <div style="border:1.5px solid var(--orange);border-radius:12px;padding:14px;margin-top:14px;">
+    <div style="border:1.5px solid var(--navy);border-radius:12px;padding:14px;margin-top:14px;">
       <div style="font-weight:900;">チームコード【選手用】</div>
       <div style="font-size:22px;font-weight:900;letter-spacing:.06em;">${esc(code)}</div>
       <p class="note">選手へ案内するコードです。選手はこのコードで入室し、自分の電話番号でログインします。</p>
@@ -4076,7 +4078,7 @@ async function inputFormPage(env, team, member, error = "", idealVal = null, coa
       <label>理想体重（目標体重・任意）</label>
       <input name="ideal_weight" id="ideal-weight-input" type="number" step="0.1" min="20" max="200" inputmode="decimal" placeholder="例：75.0" value="${esc(idealInit)}">
       <p class="note" style="margin:2px 0 0;">目標にしたい体重（kg）です。入力すると、下に目標の摂取カロリー（理想体重 × 70kcal）が出ます。登録すると理想体重として保存され、個人ページに目標の摂取カロリーが表示されます。空欄のまま登録すると、${idealWeightOf(member) !== null ? "いま設定されている理想体重は変わりません" : "理想体重は未設定のままです"}（あとからプロフィールでも変更できます）。</p>
-      <div id="ideal-cal-preview" style="display:none;margin-top:10px;background:var(--orange-light);border:1.5px solid var(--orange);border-radius:12px;padding:12px 14px;"></div>
+      <div id="ideal-cal-preview" style="display:none;margin-top:10px;background:var(--orange-light);border:1.5px solid var(--navy);border-radius:12px;padding:12px 14px;"></div>
       <script>
       (function () {
         var input = document.getElementById("ideal-weight-input");
@@ -4292,7 +4294,7 @@ async function goalFormPage(env, team, member, error = "", vals = null) {
   if (cur) {
     reflectSection = `
     <label>いまの目標は、どれくらいできましたか？（振り返り・任意）</label>
-    <div class="card" style="background:var(--orange-light);border-color:var(--orange);margin-bottom:6px;">
+    <div class="card" style="background:var(--orange-light);border-color:var(--navy);margin-bottom:6px;">
       <p style="font-size:13.5px;font-weight:700;">いまの目標（${esc(goalSetLabel(cur))}）</p>
       <p style="font-size:13.5px;">${esc(cur.goal) || "（目標の記録なし）"}</p>
       ${cur.aspiration ? `<p style="font-size:13.5px;">目標を達成したら、どうなりたいか：「${esc(cur.aspiration)}」</p>` : ""}
@@ -4385,7 +4387,7 @@ function chartSvg(records, metric, valuesByRecord = new Map()) {
   const Y = (v) => top + (bottom - top) * (1 - (v - aMin) / (aMax - aMin));
   const grid = [aMax, (aMin + aMax) / 2, aMin].map((gv) => {
     const y = Y(gv);
-    return `<line x1="${left}" y1="${y.toFixed(0)}" x2="${right}" y2="${y.toFixed(0)}" stroke="#EFE6DB"/><text x="${left - 6}" y="${(y + 3).toFixed(0)}" text-anchor="end" font-size="9" fill="#2B2622">${fmt1(gv)}</text>`;
+    return `<line x1="${left}" y1="${y.toFixed(0)}" x2="${right}" y2="${y.toFixed(0)}" stroke="#E3E3EC"/><text x="${left - 6}" y="${(y + 3).toFixed(0)}" text-anchor="end" font-size="9" fill="#2B2622">${fmt1(gv)}</text>`;
   }).join("");
   /* 抽出した点はすべて1本の線でつなぐ（未入力の回があっても線は途切れない） */
   const line = pts.length >= 2
@@ -4396,7 +4398,7 @@ function chartSvg(records, metric, valuesByRecord = new Map()) {
   /* 横軸ラベル：1段目＝日付、2段目＝回番号（同日複数記録のときだけ）。両端は内側にクランプして見切れ防止 */
   const xlabels = pts.map((p, j) => {
     const lx = Math.min(Math.max(xs[j], 26), W - 26);
-    const sub = p.sub ? `<text x="${lx.toFixed(0)}" y="137" text-anchor="middle" font-size="8.5" fill="#8A7D6B">${esc(p.sub)}</text>` : "";
+    const sub = p.sub ? `<text x="${lx.toFixed(0)}" y="137" text-anchor="middle" font-size="8.5" fill="#767684">${esc(p.sub)}</text>` : "";
     return `<text x="${lx.toFixed(0)}" y="122" text-anchor="middle" font-size="9.5" fill="#2B2622">${esc(p.date)}</text>${sub}`;
   }).join("");
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;" role="img" aria-label="${esc(metric.label)}の推移グラフ">
@@ -4469,7 +4471,7 @@ function chartSection(records, measureItems = [], valuesByRecord = new Map()) {
           var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;" role="img">';
           [aMax, (aMin + aMax) / 2, aMin].forEach(function (gv) {
             var y = Math.round(Y(gv));
-            s += '<line x1="' + left + '" y1="' + y + '" x2="' + right + '" y2="' + y + '" stroke="#EFE6DB"/><text x="' + (left - 6) + '" y="' + (y + 3) + '" text-anchor="end" font-size="9" fill="#2B2622">' + f1(gv) + '</text>';
+            s += '<line x1="' + left + '" y1="' + y + '" x2="' + right + '" y2="' + y + '" stroke="#E3E3EC"/><text x="' + (left - 6) + '" y="' + (y + 3) + '" text-anchor="end" font-size="9" fill="#2B2622">' + f1(gv) + '</text>';
           });
           s += '<line x1="' + left + '" y1="' + (top - 6) + '" x2="' + left + '" y2="' + bottom + '" stroke="#DDD"/><line x1="' + left + '" y1="' + bottom + '" x2="' + right + '" y2="' + bottom + '" stroke="#DDD"/>';
           /* 抽出した点はすべて1本の線でつなぐ（未入力の回があっても線は途切れない） */
@@ -4484,7 +4486,7 @@ function chartSection(records, measureItems = [], valuesByRecord = new Map()) {
             /* 横軸ラベルは2段組（サーバー側 chartSvg と同じ仕様）。両端はクランプして見切れ防止 */
             var lx = Math.min(Math.max(xs[j], 26), W - 26);
             s += '<text x="' + lx + '" y="122" text-anchor="middle" font-size="9.5" fill="#2B2622">' + p.date + '</text>';
-            if (p.sub) s += '<text x="' + lx + '" y="137" text-anchor="middle" font-size="8.5" fill="#8A7D6B">' + p.sub + '</text>';
+            if (p.sub) s += '<text x="' + lx + '" y="137" text-anchor="middle" font-size="8.5" fill="#767684">' + p.sub + '</text>';
           });
           s += '</svg>';
           return s;
@@ -4671,7 +4673,7 @@ function trainingChartSvg(entries, item) {
   const Y = (v) => top + (bottom - top) * (1 - (v - aMin) / (aMax - aMin));
   const grid = [aMax, (aMin + aMax) / 2, aMin].map((gv) => {
     const y = Y(gv);
-    return `<line x1="${left}" y1="${y.toFixed(0)}" x2="${right}" y2="${y.toFixed(0)}" stroke="#EFE6DB"/><text x="${left - 6}" y="${(y + 3).toFixed(0)}" text-anchor="end" font-size="9" fill="#2B2622">${fmtTrain(gv)}</text>`;
+    return `<line x1="${left}" y1="${y.toFixed(0)}" x2="${right}" y2="${y.toFixed(0)}" stroke="#E3E3EC"/><text x="${left - 6}" y="${(y + 3).toFixed(0)}" text-anchor="end" font-size="9" fill="#2B2622">${fmtTrain(gv)}</text>`;
   }).join("");
   const line = pts.length >= 2
     ? `<polyline points="${pts.map((p) => `${xs[p.i].toFixed(0)},${Y(p.v).toFixed(0)}`).join(" ")}" fill="none" stroke="#F2A65A" stroke-width="3"/>`
@@ -4731,7 +4733,7 @@ function trainingChartSection(logs, items) {
           var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;" role="img">';
           [aMax, (aMin + aMax) / 2, aMin].forEach(function (gv) {
             var y = Math.round(Y(gv));
-            s += '<line x1="' + left + '" y1="' + y + '" x2="' + right + '" y2="' + y + '" stroke="#EFE6DB"/><text x="' + (left - 6) + '" y="' + (y + 3) + '" text-anchor="end" font-size="9" fill="#2B2622">' + fv(gv) + '</text>';
+            s += '<line x1="' + left + '" y1="' + y + '" x2="' + right + '" y2="' + y + '" stroke="#E3E3EC"/><text x="' + (left - 6) + '" y="' + (y + 3) + '" text-anchor="end" font-size="9" fill="#2B2622">' + fv(gv) + '</text>';
           });
           s += '<line x1="' + left + '" y1="' + (top - 6) + '" x2="' + left + '" y2="' + bottom + '" stroke="#DDD"/><line x1="' + left + '" y1="' + bottom + '" x2="' + right + '" y2="' + bottom + '" stroke="#DDD"/>';
           if (pts.length >= 2) {
@@ -5210,20 +5212,20 @@ function profilePhotoUrl(team, member) {
    壊れた画像にせず、名前の頭文字の丸（プレースホルダ）で出す */
 function facePhotoBlockHtml(team, member, hasPhoto, size = 72) {
   if (hasPhoto) {
-    return `<p style="margin:0 0 8px;"><img src="${profilePhotoUrl(team, member)}" alt="${esc(member.name)} さんの顔写真" style="display:block;width:${size}px;height:${size}px;object-fit:cover;border-radius:50%;background:#f3e9dc;"></p>`;
+    return `<p style="margin:0 0 8px;"><img src="${profilePhotoUrl(team, member)}" alt="${esc(member.name)} さんの顔写真" style="display:block;width:${size}px;height:${size}px;object-fit:cover;border-radius:50%;background:#ECECF2;"></p>`;
   }
   const initial = esc(String(member.name || "?").slice(0, 1));
-  return `<p style="margin:0 0 8px;"><span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:50%;background:#EFE6D8;color:#8A7D6D;font-weight:800;font-size:${Math.round(size / 2.2)}px;">${initial}</span></p>`;
+  return `<p style="margin:0 0 8px;"><span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:50%;background:#E7E7F2;color:#767684;font-weight:800;font-size:${Math.round(size / 2.2)}px;">${initial}</span></p>`;
 }
 
 /* 指導者一覧用の小さなサムネイル（名前の横に出して選手を判別しやすくする）。
    未登録の選手は頭文字の小さな丸で出す */
 function faceThumbHtml(team, member, hasPhoto) {
   if (hasPhoto) {
-    return `<img src="${profilePhotoUrl(team, member)}" alt="" loading="lazy" style="width:30px;height:30px;object-fit:cover;border-radius:50%;vertical-align:-9px;margin-right:6px;background:#f3e9dc;">`;
+    return `<img src="${profilePhotoUrl(team, member)}" alt="" loading="lazy" style="width:30px;height:30px;object-fit:cover;border-radius:50%;vertical-align:-9px;margin-right:6px;background:#ECECF2;">`;
   }
   const initial = esc(String(member.name || "?").slice(0, 1));
-  return `<span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#EFE6D8;color:#8A7D6D;font-weight:800;font-size:13px;vertical-align:-9px;margin-right:6px;">${initial}</span>`;
+  return `<span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#E7E7F2;color:#767684;font-weight:800;font-size:13px;vertical-align:-9px;margin-right:6px;">${initial}</span>`;
 }
 
 /* 顔写真の入力欄（本人のプロフィール設定・指導者の選手情報編集で共用）。
@@ -5231,7 +5233,7 @@ function faceThumbHtml(team, member, hasPhoto) {
 function facePhotoFieldHtml(team, member, photoId) {
   return `
       <label>顔写真（任意）</label>
-      ${photoId ? `<p style="margin:4px 0;"><img src="${profilePhotoUrl(team, member)}" alt="現在の顔写真" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:50%;background:#f3e9dc;"></p>
+      ${photoId ? `<p style="margin:4px 0;"><img src="${profilePhotoUrl(team, member)}" alt="現在の顔写真" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:50%;background:#ECECF2;"></p>
       <label style="font-weight:400;font-size:14px;"><input type="checkbox" name="remove_photo" value="1" style="width:auto;"> 顔写真を削除する（新しい写真を選ぶと差し替わります）</label>` : `<p class="note" style="margin:4px 0;">顔写真はまだ登録されていません。</p>`}
       <input id="face-photo-input" name="photo" type="file" accept="image/*">
       <p class="note" style="margin:4px 0 0;">写真は自動で小さくしてから送ります（長辺1200pxまで）。顔写真は、食事の写真と違い、保存期間による自動削除の対象にはなりません。見られるのは、本人と、自分のチームの指導者と運営だけです。</p>`;
@@ -5363,7 +5365,7 @@ function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <a href="${base}?mw=${prevWeek}#sec-meals" style="font-size:14px;">← 前の週</a>
         <span style="font-weight:800;font-size:15px;">${fmtWeekRange(start)}</span>
-        ${start < thisWeek ? `<a href="${base}?mw=${nextWeek}#sec-meals" style="font-size:14px;">次の週 →</a>` : `<span style="font-size:14px;color:var(--muted,#8a7f72);">今週</span>`}
+        ${start < thisWeek ? `<a href="${base}?mw=${nextWeek}#sec-meals" style="font-size:14px;">次の週 →</a>` : `<span style="font-size:14px;color:var(--muted,#767684);">今週</span>`}
       </div>
       ${start !== thisWeek ? `<p style="margin-top:6px;font-size:13.5px;"><a href="${base}#sec-meals">今週の記録に戻る</a></p>` : ""}
       <p class="note" style="margin-top:8px;">写真は直近3か月分まで見られます（記録日から3か月を過ぎた写真は、自動で削除されます）。</p>`;
@@ -5373,7 +5375,7 @@ function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) 
      その日の値が消える） */
   if (editable) {
     inner += `
-      <form method="POST" action="${base}/meal-calorie" style="margin-top:12px;padding:10px 12px;border:1px solid #f0e4d3;border-radius:10px;background:#fdfaf5;">
+      <form method="POST" action="${base}/meal-calorie" style="margin-top:12px;padding:10px 12px;border:1px solid #E3E3EC;border-radius:10px;background:#F8F8FB;">
         <div style="font-weight:800;font-size:14.5px;">1日の合計摂取カロリーを入力する</div>
         <p class="note" style="margin-top:4px;">朝食・昼食・夕食・補食を合わせた、その日1日分の合計を入力してください（食事ごとに分ける必要はありません）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:8px;">
@@ -5401,18 +5403,18 @@ function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) 
       const entries = dayLogs.map((l) => {
         const photoState = photoMap.get(Number(l.id));
         const thumb = photoState && photoState.active
-          ? `<a href="${base}/meal-photo/${photoState.id}"><img src="${base}/meal-photo/${photoState.id}" alt="${esc(mealTypeLabel(l.meal_type))}の写真" loading="lazy" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:10px;background:#f3e9dc;"></a>`
+          ? `<a href="${base}/meal-photo/${photoState.id}"><img src="${base}/meal-photo/${photoState.id}" alt="${esc(mealTypeLabel(l.meal_type))}の写真" loading="lazy" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:10px;background:#ECECF2;"></a>`
           : photoState && photoState.purged
-            ? `<div style="display:flex;align-items:center;justify-content:center;width:96px;height:96px;flex:none;box-sizing:border-box;padding:6px;border-radius:10px;background:#f7f1e6;border:1px dashed #d8c6a8;color:#8a7f72;font-size:11px;line-height:1.5;text-align:center;">写真は保存期間を過ぎたため削除されました</div>`
+            ? `<div style="display:flex;align-items:center;justify-content:center;width:96px;height:96px;flex:none;box-sizing:border-box;padding:6px;border-radius:10px;background:#F1F1F8;border:1px dashed var(--navy-border);color:#767684;font-size:11px;line-height:1.5;text-align:center;">写真は保存期間を過ぎたため削除されました</div>`
             : "";
         const memo = String(l.memo || "").trim()
           ? `<p style="font-size:14px;white-space:pre-wrap;margin-top:2px;">${esc(l.memo)}</p>`
           : "";
         const ops = editable ? `<p style="font-size:13px;margin-top:4px;"><a href="${base}/meal/${l.id}/edit">編集</a>　<form method="POST" action="${base}/meal/${l.id}/delete" onsubmit="return confirm('この食事記録を削除しますか？');" style="display:inline;"><button type="submit" style="background:none;border:none;color:#B3261E;font:inherit;font-size:13px;cursor:pointer;padding:0;">削除</button></form></p>` : "";
-        return `<div style="display:flex;gap:12px;padding:10px 0;border-top:1px solid #f0e4d3;">
+        return `<div style="display:flex;gap:12px;padding:10px 0;border-top:1px solid #E3E3EC;">
           ${thumb}
           <div style="flex:1;min-width:0;">
-            <span style="display:inline-block;background:var(--orange-light,#FDEBD3);border:1px solid var(--orange);border-radius:999px;padding:1px 10px;font-size:13px;font-weight:800;">${esc(mealTypeLabel(l.meal_type))}</span>
+            <span style="display:inline-block;background:var(--orange-light,#E7E7F2);border:1px solid var(--navy);border-radius:999px;padding:1px 10px;font-size:13px;font-weight:800;">${esc(mealTypeLabel(l.meal_type))}</span>
             ${memo}
             ${ops}
           </div>
@@ -5421,7 +5423,7 @@ function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) 
       const calText = fmtMealCalorie(cal, d);
       return `<div style="margin-top:12px;">
         <div style="font-weight:800;font-size:15px;">${fmtDayHead(d)}</div>
-        <div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>
+        <div style="font-size:13.5px;margin-top:2px;">1日の合計摂取カロリー：${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#767684);">未入力</span>`}</div>
         ${entries}
       </div>`;
     }).join("");
@@ -5482,7 +5484,7 @@ function mealFormPage(team, member, log, photoState, error = "", vals = null) {
       ${MEAL_TYPES.map((t) => `<span class="scale-item"><label class="scale-opt"><input type="radio" name="meal_type" value="${t.key}" ${String(v.meal_type) === t.key ? "checked" : ""}>${t.label}</label></span>`).join("")}
       </div>
       <label>写真（任意）</label>
-      ${isEdit && photoState && photoState.active ? `<p style="margin:4px 0;"><img src="${base}/meal-photo/${photoState.id}" alt="現在の写真" style="display:block;width:140px;height:140px;object-fit:cover;border-radius:10px;background:#f3e9dc;"></p>
+      ${isEdit && photoState && photoState.active ? `<p style="margin:4px 0;"><img src="${base}/meal-photo/${photoState.id}" alt="現在の写真" style="display:block;width:140px;height:140px;object-fit:cover;border-radius:10px;background:#ECECF2;"></p>
       <label style="font-weight:400;font-size:14px;"><input type="checkbox" name="remove_photo" value="1" style="width:auto;"> 写真を削除する（新しい写真を選ぶと差し替わります）</label>` : ""}
       ${isEdit && photoState && photoState.purged ? `<p class="note" style="margin:4px 0;">写真は保存期間（3か月）を過ぎたため削除されています。新しい写真を選ぶと、その写真で登録されます。</p>` : ""}
       <input id="meal-photo-input" name="photo" type="file" accept="image/*">
@@ -5581,8 +5583,8 @@ function trainingSection(team, member, logs, editable, items) {
       <label style="margin-top:16px;">自分で追加した種目</label>
       ${customs.map((t) => {
         const cnt = logs.filter((l) => l.item === t.key).length;
-        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #EFE6DB;">
-          <span style="font-size:14px;">${esc(t.label)}（${esc(t.unit)}）<span style="color:#8a7f72;"> ・ 記録${cnt}件</span></span>
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #E3E3EC;">
+          <span style="font-size:14px;">${esc(t.label)}（${esc(t.unit)}）<span style="color:#767684;"> ・ 記録${cnt}件</span></span>
           <span style="white-space:nowrap;">
             <a href="${base}/training-item/${t.id}/edit">編集</a>
             <form method="POST" action="${base}/training-item/${t.id}/delete" onsubmit="return confirm('この種目と、その記録${cnt}件をすべて削除しますか？');" style="display:inline;margin-left:10px;"><button type="submit" style="background:none;border:none;color:#B3261E;font:inherit;font-size:13px;cursor:pointer;padding:0;">削除</button></form>
@@ -5968,7 +5970,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
       <p style="font-size:14px;margin-top:6px;">増量したい場合は <b>＋500〜1,000kcal</b> が目安です（2週間で1〜2kg増量の目安／約${fmtInt(ic.kcal + 500)}〜${fmtInt(ic.kcal + 1000)}kcal）。</p>
       <p class="note" style="margin-top:6px;">減量したい場合は、目標にあわせてカロリーを制限する必要があります。</p>
       <details style="margin-top:12px;">
-        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--orange);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
+        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
         <p style="font-size:13.5px;margin-top:8px;">${detailParts.join("・")}</p>
         <p class="note" style="margin-top:6px;">mealpowerの目安です。体調や練習量に合わせて、無理のない範囲で調整してください。理想体重は、測定シートの入力欄やプロフィールで変更できます。</p>
       </details>
@@ -6009,7 +6011,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
   /* 指導者コメントは折りたたみセクション（sec-coach）としてページ末尾に置く（見本v3）。
      投稿エラーがあるときは、エラーが見えるよう最初から開いた状態にする */
   const commentsInner = `
-      ${latestComment ? `<div style="background:var(--orange-light);border:1.5px solid var(--orange);border-radius:12px;padding:12px 14px;">
+      ${latestComment ? `<div style="background:var(--orange-light);border:1.5px solid var(--navy);border-radius:12px;padding:12px 14px;">
         <div class="tl-date">${commentDate(latestComment)}</div>
         <p style="font-size:15px;">${esc(latestComment.body)}</p>
         ${coachView ? commentTools(latestComment) : ""}
@@ -6140,7 +6142,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
     ${targetCalorieHtml()}
     ${goalAcc}${notesAcc}`;
   } else {
-    const box = (label, val, unit, deltaText, hot = false, srcRec = null) => `<div${hot ? ` class="hot"` : ""}><div class="num">${fmt1(val)}${unit ? `<small> ${unit}</small>` : ""}</div>${esc(label)}<div class="delta">${esc(deltaText)}</div>${srcRec && Number(srcRec.id) !== Number(latest.id) ? `<div style="font-size:10.5px;color:#6B6157;margin-top:2px;">${fmtDateR(srcRec.created_at)}の測定</div>` : ""}</div>`;
+    const box = (label, val, unit, deltaText, hot = false, srcRec = null) => `<div${hot ? ` class="hot"` : ""}><div class="num">${fmt1(val)}${unit ? `<small> ${unit}</small>` : ""}</div>${esc(label)}<div class="delta">${esc(deltaText)}</div>${srcRec && Number(srcRec.id) !== Number(latest.id) ? `<div style="font-size:10.5px;color:#5D5D68;margin-top:2px;">${fmtDateR(srcRec.created_at)}の測定</div>` : ""}</div>`;
     /* ダッシュボードのタイルは「項目ごとの最新値」で出す（2026-12-01 本人指示）。
        最新の回に体重だけ入力された場合でも、他の項目は「値が入っている直近の回」の
        値を出す。前回比は、その項目が入っている1つ前の記録との差で計算する。
@@ -6196,7 +6198,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
       <p style="font-size:14px;margin-top:10px;">増量したい場合は <b>＋500〜1,000kcal</b> が目安です（2週間で1〜2kg増量の目安／約${fmtInt(ic.kcal + 500)}〜${fmtInt(ic.kcal + 1000)}kcal）。</p>
       <p class="note" style="margin-top:6px;">減量したい場合は、目標にあわせてカロリーを制限する必要があります。</p>
       <details style="margin-top:12px;">
-        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--orange);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
+        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
         <p style="font-size:13.5px;margin-top:8px;">理想体重（目標体重）${fmt1(ic.idealWeight)}kg × 70kcal で計算しています。</p>
         <p style="font-size:13.5px;margin-top:4px;">${idealDetailParts.join("・")}</p>
         <p class="note" style="margin-top:6px;">チームの設定により、理想体重（目標体重）×70kcalで計算した、mealpowerの目安です。体調や練習量に合わせて、無理のない範囲で調整してください。</p>
@@ -6268,7 +6270,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
       <p style="font-size:14px;margin-top:10px;">増量したい場合は <b>＋500〜1,000kcal</b> が目安です（2週間で1〜2kg増量の目安／約${fmtInt(mainKcal + 500)}〜${fmtInt(mainKcal + 1000)}kcal）。</p>
       <p class="note" style="margin-top:6px;">減量したい場合は、目標にあわせてカロリーを制限する必要があります。</p>
       <details style="margin-top:12px;">
-        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--orange);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
+        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
         <p style="font-size:13.5px;margin-top:8px;">${methodLine}</p>
         <p style="font-size:13.5px;margin-top:4px;">${detailParts.join("・")}</p>
         ${roundNote ? `<p style="font-size:13.5px;margin-top:4px;">${roundNote}</p>` : ""}
@@ -6541,7 +6543,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
       const itemCell = (it) => {
         if (!it || it.val === null) return `<td>—</td>`;
         const note = it.rec && Number(it.rec.id) !== Number(r.id)
-          ? `<div style="font-size:10.5px;color:#6B6157;margin-top:2px;">${fmtDateR(it.rec.created_at)}の測定</div>` : "";
+          ? `<div style="font-size:10.5px;color:#5D5D68;margin-top:2px;">${fmtDateR(it.rec.created_at)}の測定</div>` : "";
         return `<td>${fmt1(it.val)}${note}</td>`;
       };
       return `<tr><td>${nameCell}<span class="rec-meta">全${countByMember.get(mid)}回／最新 ${fmtMD(r.created_at)}</span>${opsLinks}</td>${itemCell(items && items.height)}${itemCell(items && items.weight)}${itemCell(items && items.muscle)}${itemCell(items && items.fat_pct)}${itemCell(items && items.ffm)}${itemCell(items && items.smr_pct)}${itemCell(items && items.ffmi)}${sleepCell}${fatigueCell}${painCell}<td>${pinCell(m)}</td></tr>`;
@@ -6720,9 +6722,9 @@ async function coachMealsPage(env, team, dateParam) {
   const memberBlocks = members.map((m) => {
     const mid = Number(m.id);
     const calText = calByMember.has(mid) ? `${calByMember.get(mid).toLocaleString("ja-JP")} kcal` : null;
-    return `<div style="margin-top:12px;padding-top:10px;border-top:2px solid #f0e4d3;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;">
+    return `<div style="margin-top:12px;padding-top:10px;border-top:2px solid #E3E3EC;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;">
       <div style="font-weight:800;font-size:15.5px;">${esc(m.name)}${gradeOf(m) !== null ? `（${gradeOf(m)}年）` : ""}</div>
-      <div style="font-size:15px;">${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#8a7f72);">未入力</span>`}</div>
+      <div style="font-size:15px;">${calText ? `<b>${calText}</b>` : `<span style="color:var(--muted,#767684);">未入力</span>`}</div>
     </div>`;
   }).join("");
   body += `
@@ -8090,8 +8092,8 @@ async function handleTeam(env, request, url, path, ctx) {
 const HERO_NOTE_SVG = `<svg viewBox="0 0 340 224" role="img" aria-label="のびしろノートの表紙イラスト" xmlns="http://www.w3.org/2000/svg">
   <ellipse cx="170" cy="206" rx="104" ry="8" fill="#2B2622" opacity="0.07"/>
   <g transform="rotate(-3 170 112)">
-    <rect x="100" y="22" width="140" height="180" rx="10" fill="#F2A65A" stroke="#2B2622" stroke-width="2.5"/>
-    <line x1="120" y1="22" x2="120" y2="202" stroke="#DE8A3D" stroke-width="3"/>
+    <rect x="100" y="22" width="140" height="180" rx="10" fill="#13007D" stroke="#2B2622" stroke-width="2.5"/>
+    <line x1="120" y1="22" x2="120" y2="202" stroke="#E2631F" stroke-width="3"/>
     <g fill="#FDF9F4" stroke="#2B2622" stroke-width="2">
       <circle cx="110" cy="46" r="5.5"/>
       <circle cx="110" cy="78" r="5.5"/>
@@ -8102,7 +8104,7 @@ const HERO_NOTE_SVG = `<svg viewBox="0 0 340 224" role="img" aria-label="のび�
     <rect x="132" y="58" width="94" height="66" rx="8" fill="#FFFDF8" stroke="#2B2622" stroke-width="2.5"/>
     <text x="179" y="88" text-anchor="middle" font-family="'Noto Sans CJK JP','Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="19" font-weight="700" fill="#2B2622">のびしろ</text>
     <text x="179" y="113" text-anchor="middle" font-family="'Noto Sans CJK JP','Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="19" font-weight="700" fill="#2B2622">ノート</text>
-    <text x="179" y="142" text-anchor="middle" font-family="sans-serif" font-size="9" letter-spacing="2.5" fill="#FFF3E0">mealpower</text>
+    <text x="179" y="142" text-anchor="middle" font-family="sans-serif" font-size="9" letter-spacing="2.5" fill="#D5D5EE">mealpower</text>
     <polyline points="140,172 158,160 174,166 196,148" fill="none" stroke="#FFFDF8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
     <g fill="#FFFDF8">
       <circle cx="140" cy="172" r="3.4"/>
@@ -8111,7 +8113,7 @@ const HERO_NOTE_SVG = `<svg viewBox="0 0 340 224" role="img" aria-label="のび�
       <circle cx="196" cy="148" r="3.4"/>
     </g>
   </g>
-  <g fill="#DE8A3D" opacity="0.85">
+  <g fill="#E2631F" opacity="0.85">
     <path d="M52 36 L54.2 42.8 L61 45 L54.2 47.2 L52 54 L49.8 47.2 L43 45 L49.8 42.8 Z"/>
     <path d="M290 30 L291.8 35.2 L297 37 L291.8 38.8 L290 44 L288.2 38.8 L283 37 L288.2 35.2 Z"/>
   </g>
