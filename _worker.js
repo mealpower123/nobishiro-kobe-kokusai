@@ -1256,6 +1256,18 @@ function pushNoticeHtml(team, member) {
     </script>`;
 }
 
+/* 説明文の出し方（2026-12-04 本人指示「説明の部分はできるだけインフォマークつけて短く」）：
+   長い説明は画面に常時出さず、このℹマーク付きの短い補足（details/summary。タップで
+   開く）にまとめる。既存の「計算の内訳・方法」と同じ見た目・仕組みで、JavaScript
+   無効でも開閉できる。画面に残す説明は一文程度まで短くし、意味のある注意書きは
+   短くしてでもこの中へ残す（消してしまわない） */
+function infoDetails(title, inner) {
+  return `<details style="margin-top:10px;">
+        <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>${title}</summary>
+        ${inner}
+      </details>`;
+}
+
 /* ================= ユーティリティ ================= */
 
 function esc(s) {
@@ -2137,7 +2149,6 @@ function measureItemInputsHtml(items, valuesByItem = null) {
     rows += `<div class="row"${i ? ` style="margin-top:10px;"` : ""}>${items.slice(i, i + 3).map(cell).join("")}</div>`;
   }
   return `<label style="margin-top:14px;">追加の項目（チーム共通）</label>
-      <p class="note" style="margin:0 0 6px;">測っていない項目は、空欄のままで大丈夫です。</p>
       ${rows}`;
 }
 
@@ -2824,7 +2835,7 @@ ${standalone ? "" : `<h2 id="eiyou-soudan">栄養相談プラン</h2>
 <a href="https://mealpower.base.shop/items/165516030" style="display:block;background:var(--black);color:#fff;text-align:center;font-weight:800;font-size:15px;padding:13px;border-radius:12px;text-decoration:none;">このプランを申し込む</a>
 </div>
 ${consultCoupon}
-<p class="note">なお、ご相談の中でサプリメント等の購入をおすすめすることはございません。食事のお話だけでも、お気軽にご相談ください。</p>
+<p class="note">ご相談の中で、サプリメント等の購入をおすすめすることはございません。</p>
 </div>`}
 </div>`;
 }
@@ -3596,11 +3607,13 @@ function teamCodePage(team, error = "") {
       <input name="code" type="text" required autocomplete="username">
       <button class="btn" type="submit">入室する</button>
     </form>
-    <p class="note">このノートは、チームコードをお持ちの方専用です。チームコードは、チームの選手・指導者にお渡ししています。コードをお持ちでない方は登録・利用できません。入室したあとは、登録済みのパスワードでログインすると、自分の個人ページが見られます。初めての方も、入室後に「個人登録」からご自身で登録できます。</p>
+    <p class="note">このノートは、チームコードをお持ちの方専用です。</p>
+    ${infoDetails("入室後の使い方", `<p style="font-size:13.5px;margin-top:8px;">チームコードは、チームの選手・指導者にお渡ししています。コードをお持ちでない方は登録・利用できません。</p>
+        <p style="font-size:13.5px;margin-top:4px;">入室したあとは、登録済みのパスワードでログインすると、自分の個人ページが見られます。初めての方も、入室後に「個人登録」からご自身で登録できます。</p>`)}
   </div>
   <h2>指導者の方へ</h2>
   <div class="card">
-    <p style="font-size:14px;">指導者の方は、「チームコード」と「指導者コード」の両方を入力して入ってください。指導者画面と、全選手の個人ページ（閲覧専用）が見られます。見られるのはこのチームの情報だけです。</p>
+    <p style="font-size:14px;">指導者の方は、「チームコード」と「指導者コード」の両方を入力して入ってください。見られるのはこのチームの情報だけです。</p>
     <a class="btn orange" href="/t/${esc(team.slug)}/coach-login">指導者として入る</a>
   </div>`;
   return layout({ title: team.name, headerSub: `${team.name}｜のびしろノート`, body, badge: teamBadge(team) });
@@ -3632,7 +3645,8 @@ function registerPage(team, error = "") {
       <select name="sport">
         ${SPORT_PALS.map((s) => `<option value="${s.key}" ${sportEntry(team).key === s.key ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
       </select>
-      <p class="note">生年月日と性別、競技は、個人ページに表示される「目安の摂取カロリー」の計算に使います。競技を選ぶと、その競技の活動レベル（標準値）で計算されます（最初はチームの競技が選ばれています）。学年は、指導者画面の選手一覧や、管理画面の「学年ごとの平均」の集計に使います。見られるのは、あなたと、あなたのチームの指導者と運営だけです。</p>
+      ${infoDetails("登録内容の使い方", `<p style="font-size:13.5px;margin-top:8px;">生年月日と性別、競技は、個人ページに表示される「目安の摂取カロリー」の計算に使います（最初はチームの競技が選ばれています）。学年は、指導者画面の選手一覧や、管理画面の「学年ごとの平均」の集計に使います。</p>
+        <p style="font-size:13.5px;margin-top:4px;">見られるのは、あなたと、あなたのチームの指導者と運営だけです。</p>`)}
       <label>ログイン用パスワードの決め方</label>
       <label class="radio-line"><input type="radio" name="pw_mode" value="phone" checked> 電話番号をパスワードにする</label>
       <label class="radio-line"><input type="radio" name="pw_mode" value="custom"> 自分の好きな数字をパスワードにする</label>
@@ -3658,9 +3672,9 @@ function registerPage(team, error = "") {
         sync();
       })();
     </script>
-    <p class="note">「電話番号をパスワードにする」を選ぶと、登録した電話番号が、そのまま次回からのログインに使うパスワードになります（IDはチームコードです）。InBodyのIDと同じ番号を登録してください。</p>
-    <p class="note">このノートはチーム専用です。チームコードをお持ちの方のみ登録できます。</p>
-    <p class="note">電話番号は暗号化して保存され、画面には下4桁だけが表示されます。番号を変えた・忘れた場合は、運営または指導者に本人確認のうえ対応してもらってください。</p>
+    <p class="note">「電話番号をパスワードにする」を選ぶと、その電話番号が次回からのパスワードになります（IDはチームコードです）。</p>
+    ${infoDetails("登録の注意", `<p style="font-size:13.5px;margin-top:8px;">電話番号は、InBodyのIDと同じ番号を登録してください。このノートはチーム専用で、チームコードをお持ちの方のみ登録できます。</p>
+        <p style="font-size:13.5px;margin-top:4px;">電話番号は暗号化して保存され、画面には下4桁だけが表示されます。番号を変えた・忘れた場合は、運営または指導者に本人確認のうえ対応してもらってください。</p>`)}
   </div>
   <p><a href="/t/${esc(team.slug)}">← 戻る</a></p>`;
   return layout({ title: "個人登録", headerSub: `${team.name}｜のびしろノート`, body, badge: teamBadge(team) });
@@ -3944,7 +3958,7 @@ async function teamTopPage(env, team, notice = "", ownMemberId = null, loginErro
   ${notice ? `<div class="ok">${esc(notice)}</div>` : ""}
   ${accSection("sec-login", "個人ログイン", { open: !!loginError || !!ownMemberId }, loginInner)}
   ${accSection("sec-coach-login", "指導者ログイン", {}, `
-    <p style="font-size:14px;">指導者の方は、「チームコード」と「指導者コード」の両方を入力して入ってください。チーム全体のまとめと、全選手の個人ページ（閲覧専用）が見られます。選手が知っているチームコードだけでは開けません。</p>
+    <p style="font-size:14px;">指導者の方は、「チームコード」と「指導者コード」の両方を入力して入ってください。選手が知っているチームコードだけでは開けません。</p>
     <a class="btn orange" href="/t/${esc(team.slug)}/coach-login">指導者として入る</a>`)}
   ${accSection("sec-register", "新規登録", {}, `
     <p style="font-size:14px;">まだ登録していない選手は、こちらから個人登録をしてください（名前と電話番号だけです）。</p>
@@ -3961,7 +3975,7 @@ function coachLoginPage(team, error = "") {
   <h2>指導者ログイン</h2>
   <div class="card">
     ${error ? `<div class="error">${esc(error)}</div>` : ""}
-    <p style="font-size:13.5px;">${esc(team.name)} の指導者の方専用の入口です。「チームコード」と「指導者コード」の両方を入力してください。2つのコードがこのチームのものと一致した場合だけ入室できます（他のチームの情報は見られません）。</p>
+    <p style="font-size:13.5px;">${esc(team.name)} の指導者の方専用の入口です。「チームコード」と「指導者コード」の両方を入力してください。</p>
     <form method="POST" action="/t/${esc(team.slug)}/coach-login">
       <label>チームコード</label>
       <input name="code" type="text" required autocomplete="username">
@@ -3969,7 +3983,7 @@ function coachLoginPage(team, error = "") {
       <input name="coach_code" type="text" required autocomplete="current-password">
       <button class="btn" type="submit">指導者として入る</button>
     </form>
-    <p class="note">指導者として入ると、指導者画面（チームのまとめ）と、全選手の個人ページが見られます。測定値の入力・編集や選手情報の編集も、指導者画面から行えます。見られるのは、このチームの情報だけです。</p>
+    <p class="note">指導者として入ると、指導者画面と全選手の個人ページが見られます（このチームの情報だけです）。</p>
   </div>
   <p><a href="/t/${esc(team.slug)}">← チームページに戻る</a></p>`;
   return layout({ title: "指導者ログイン", headerSub: `${team.name}｜指導者の方専用`, body, badge: teamBadge(team) });
@@ -4061,9 +4075,8 @@ async function inputFormPage(env, team, member, error = "", idealVal = null, coa
     <form method="POST" action="/t/${esc(team.slug)}/member/${member.id}/${coachInput ? "coach-new" : "new"}">
       <p style="font-weight:800;">${esc(member.name)} さん</p>
       ${coachInput ? `<p class="note" style="margin:0 0 6px;">指導者が、${esc(member.name)} さんの測定値を入力しています。登録すると、その選手の個人ページ・指導者画面・チーム平均に反映されます。</p>` : ""}
-      <p class="note" style="margin:0 0 6px;">すべての項目は任意です。今回は数値だけ、という登録でも大丈夫です。</p>
+      <p class="note" style="margin:0 0 6px;">すべての項目は任意です。測っていない項目は、空欄のままで大丈夫です。</p>
       <label>今回の測定値（結果用紙を見ながら）</label>
-      <p class="note" style="margin:0 0 6px;">測っていない項目は、空欄のままで大丈夫です。</p>
       <div class="row">
         <div><input name="height" type="number" step="0.1" min="80" max="230" placeholder="身長 cm"></div>
         <div><input name="weight" type="number" step="0.1" min="0" placeholder="体重 kg"></div>
@@ -4077,7 +4090,8 @@ async function inputFormPage(env, team, member, error = "", idealVal = null, coa
       ${measureItemInputsHtml(measureItems)}
       <label>理想体重（目標体重・任意）</label>
       <input name="ideal_weight" id="ideal-weight-input" type="number" step="0.1" min="20" max="200" inputmode="decimal" placeholder="例：75.0" value="${esc(idealInit)}">
-      <p class="note" style="margin:2px 0 0;">目標にしたい体重（kg）です。入力すると、下に目標の摂取カロリー（理想体重 × 70kcal）が出ます。登録すると理想体重として保存され、個人ページに目標の摂取カロリーが表示されます。空欄のまま登録すると、${idealWeightOf(member) !== null ? "いま設定されている理想体重は変わりません" : "理想体重は未設定のままです"}（あとからプロフィールでも変更できます）。</p>
+      <p class="note" style="margin:2px 0 0;">目標にしたい体重（kg）です。入力すると、下に目標の摂取カロリー（理想体重 × 70kcal）が出ます。</p>
+      ${infoDetails("理想体重の扱い", `<p style="font-size:13.5px;margin-top:8px;">登録すると理想体重として保存され、個人ページに目標の摂取カロリーが表示されます。空欄のまま登録すると、${idealWeightOf(member) !== null ? "いま設定されている理想体重は変わりません" : "理想体重は未設定のままです"}（あとからプロフィールでも変更できます）。</p>`)}
       <div id="ideal-cal-preview" style="display:none;margin-top:10px;background:var(--orange-light);border:1.5px solid var(--navy);border-radius:12px;padding:12px 14px;"></div>
       <script>
       (function () {
@@ -4211,7 +4225,6 @@ async function editFormPage(env, team, member, record, error = "", vals = null, 
       ${coachEdit ? `<p class="note" style="margin:0 0 6px;">指導者が、${esc(member.name)} さんの測定記録を編集しています。保存すると、その選手の個人ページ・指導者画面・チーム平均に反映されます。</p>` : ""}
       <p class="note" style="margin:0 0 6px;">すべての項目は任意です。空欄にした項目は未記録になります。</p>
       <label>この回の測定値（結果用紙を見ながら）</label>
-      <p class="note" style="margin:0 0 6px;">測っていない項目は、空欄のままで大丈夫です。</p>
       <div class="row">
         <div><input name="height" type="number" step="0.1" min="80" max="230" placeholder="身長 cm" value="${esc(v.height)}"></div>
         <div><input name="weight" type="number" step="0.1" min="0" placeholder="体重 kg" value="${esc(v.weight)}"></div>
@@ -4955,13 +4968,13 @@ function conditioningSection(team, member, logs, editable) {
         <tr><th>日付</th><th>睡眠時間</th><th>疲労感</th><th>体の痛み</th>${editable ? "<th></th><th></th>" : ""}</tr>
         ${rows}
       </table>
-      <p class="note">疲労感・体の痛みは1〜10で、数字が大きいほど強いです。平均は、直近の記録（最大10件）のうち、入力がある分だけで計算しています。これまでの記録は全${logs.length}件です。</p>`;
+      ${infoDetails("記録の見方", `<p style="font-size:13.5px;margin-top:8px;">疲労感・体の痛みは1〜10で、数字が大きいほど強いです。平均は、直近の記録（最大10件）のうち、入力がある分だけで計算しています。これまでの記録は全${logs.length}件です。</p>`)}`;
   }
   const manage = editable ? `
       <div style="margin-top:14px;">
         <a class="btn orange" href="${base}/conditioning/new">コンディショニングを記録する</a>
       </div>
-      <p class="note">測定の日でなくても、いつでも書き足せます。睡眠時間・疲労感・体の痛みは、どれか1つだけの記録でも大丈夫です。</p>` : "";
+      <p class="note">測定の日でなくても、いつでも書き足せます（どれか1つだけの記録でも大丈夫です）。</p>` : "";
   /* 見出し＋カードの包みは呼び出し側（personalPage）の折りたたみセクションが担うため、
      ここではセクションの中身だけを返す（2026-11-23 見本v3の本番反映） */
   return `${inner}${manage}`;
@@ -5236,7 +5249,7 @@ function facePhotoFieldHtml(team, member, photoId) {
       ${photoId ? `<p style="margin:4px 0;"><img src="${profilePhotoUrl(team, member)}" alt="現在の顔写真" style="display:block;width:96px;height:96px;object-fit:cover;border-radius:50%;background:#ECECF2;"></p>
       <label style="font-weight:400;font-size:14px;"><input type="checkbox" name="remove_photo" value="1" style="width:auto;"> 顔写真を削除する（新しい写真を選ぶと差し替わります）</label>` : `<p class="note" style="margin:4px 0;">顔写真はまだ登録されていません。</p>`}
       <input id="face-photo-input" name="photo" type="file" accept="image/*">
-      <p class="note" style="margin:4px 0 0;">写真は自動で小さくしてから送ります（長辺1200pxまで）。顔写真は、食事の写真と違い、保存期間による自動削除の対象にはなりません。見られるのは、本人と、自分のチームの指導者と運営だけです。</p>`;
+      <p class="note" style="margin:4px 0 0;">写真は自動で小さくしてから送ります（長辺1200pxまで）。顔写真は自動削除の対象にはなりません。見られるのは、本人と、自分のチームの指導者と運営だけです。</p>`;
 }
 
 /* アップロード写真のブラウザ側圧縮スクリプト（食事写真と同じ仕組み。
@@ -5377,13 +5390,13 @@ function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) 
     inner += `
       <form method="POST" action="${base}/meal-calorie" style="margin-top:12px;padding:10px 12px;border:1px solid #E3E3EC;border-radius:10px;background:#F8F8FB;">
         <div style="font-weight:800;font-size:14.5px;">1日の合計摂取カロリーを入力する</div>
-        <p class="note" style="margin-top:4px;">朝食・昼食・夕食・補食を合わせた、その日1日分の合計を入力してください（食事ごとに分ける必要はありません）。</p>
+        <p class="note" style="margin-top:4px;">朝食・昼食・夕食・補食を合わせた、その日1日分の合計を入力してください。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:8px;">
           <label style="margin:0;font-size:13px;">日付<input name="log_date" type="date" required value="${todayJst()}" style="display:block;margin-top:4px;"></label>
           <label style="margin:0;font-size:13px;">合計（kcal）<input name="calories" type="number" inputmode="numeric" min="0" max="20000" step="1" placeholder="例：3200" style="display:block;margin-top:4px;width:130px;"></label>
           <button class="btn" type="submit" style="margin:0;">保存する</button>
         </div>
-        <p class="note" style="margin-top:6px;">入れた値は、その日の見出しの下に表示されます。カロリー欄を空欄で保存すると、その日の値は消えます。</p>
+        ${infoDetails("入力の注意", `<p style="font-size:13.5px;margin-top:8px;">入れた値は、その日の見出しの下に表示されます。すでに値がある日に保存すると上書きされます。カロリー欄を空欄で保存すると、その日の値は消えます。</p>`)}
       </form>`;
   }
   if (!inWeek.length && !calDatesInWeek.length) {
@@ -5432,7 +5445,7 @@ function mealSection(team, member, logs, photoMap, editable, weekParam, calMap) 
       <div style="margin-top:14px;">
         <a class="btn orange" href="${base}/meal/new">食事を記録する</a>
       </div>
-      <p class="note">写真とメモだけで記録できます。朝食・昼食・夕食・補食に分けて残せます。</p>` : "";
+      <p class="note">写真とメモだけで、朝食・昼食・夕食・補食に分けて残せます。</p>` : "";
   return `${inner}${manage}`;
 }
 
@@ -5596,7 +5609,7 @@ function trainingSection(team, member, logs, editable, items) {
         <a class="btn orange" href="${base}/training/new">トレーニング記録を追加する</a>
         <a class="btn" href="${base}/training-item/new" style="background:#fff;color:#2B2622;border:1px solid var(--line);">種目を追加する</a>
       </div>
-      <p class="note">基本の7種目（垂直跳び／スクワット／デッドリフト／ベンチプレス／スイングスピード／50m走／30m走）に加えて、自分の種目も追加できます。追加した種目も、推移グラフと「現在のベスト」が自動で出ます。</p>
+      <p class="note">基本の7種目に加えて、自分の種目も追加できます（追加した種目も、推移グラフと「現在のベスト」が自動で出ます）。</p>
       ${customList}`;
   }
   /* 見出し＋カードの包みは呼び出し側（personalPage）の折りたたみセクションが担うため、
@@ -5761,7 +5774,7 @@ function memoFormPage(team, member, memo, error = "", vals = null) {
       <input name="memo_date" type="date" required value="${esc(v.memo_date)}">
       <label>メモ</label>
       <textarea name="body" rows="5" required placeholder="例：練習前の補食の大切さが分かった／水分のとり方を変えてみようと思った">${esc(v.body)}</textarea>
-      <p class="note">講習で印象に残ったこと・勉強になったことや、日々の練習で感じたことを書いてください。測定の日でなくても、いつでも書き足せます。書いたメモは個人ページに積み重なって残ります。</p>
+      <p class="note">講習で学んだことや、日々の練習で感じたことを書いてください。測定の日でなくても、いつでも書き足せます。</p>
       <button class="btn" type="submit">${isEdit ? "この内容で保存する" : "この内容で残す"}</button>
     </form>
   </div>
@@ -6054,7 +6067,7 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
         : `<p style="font-size:14px;">まだメモがありません。</p>`)}
       ${ownView ? `<a class="btn orange" href="${memberBase}/memo/new">のびしろメモを書く</a>` : ""}
       ${memoItemsDesc.length ? `<p style="margin-top:10px;"><a href="${memberBase}/memos">メモを見返す（全部見る）</a></p>` : ""}
-      <p class="note">講習で印象に残ったこと・勉強になったことや、日々の気づきが、ここに積み重なります。測定の日でなくても、いつでも書き足せます。</p>`;
+      <p class="note">講習で学んだことや日々の気づきを、ここに書き残せます。</p>`;
   /* メモ0件でもセクションは必ず出す（2026-11-23 本人指示。指導者ビューで
      メモ0件の選手を開くとセクション自体が無く「消えた」ように見えたため） */
   const notesAcc = accSection("sec-memo", "のびしろメモ", { cnt: memoItemsDesc.length ? `${memoItemsDesc.length}件` : "", hint: "学んだことを書き残す" }, notesInner);
@@ -6347,9 +6360,8 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
         ${ownView ? `<tr><td>編集</td>${records.map((r) => `<td><a href="${memberBase}/edit/${r.id}">編集する</a></td>`).join("")}</tr>` : ""}
         ${coachView ? `<tr><td>編集</td>${records.map((r) => `<td><a href="${memberBase}/coach-edit/${r.id}">編集する</a></td>`).join("")}</tr>` : ""}
       </table>
-      <p class="note">除脂肪量は、体重と体脂肪率から自動で計算しています（入力する項目ではありません）。</p>
-      ${ownView ? `<p class="note">入力を間違えたときは、その回の「編集する」から直せます（この表のいちばん下の行です）。</p>` : ""}
-      ${coachView ? `<p class="note">入力を間違えたときは、その回の「編集する」から直せます（この表のいちばん下の行です）。</p>` : ""}`);
+      ${infoDetails("表の見方", `<p style="font-size:13.5px;margin-top:8px;">除脂肪量は、体重と体脂肪率から自動で計算しています（入力する項目ではありません）。</p>${(ownView || coachView) ? `
+        <p style="font-size:13.5px;margin-top:4px;">入力を間違えたときは、その回の「編集する」から直せます（この表のいちばん下の行です）。</p>` : ""}`)}`);
     body += goalAcc;
     body += notesAcc;
   }
@@ -6612,7 +6624,10 @@ async function coachPage(env, team, notice = "", opts = {}) {
     body += `
     <div class="card" style="padding:14px;">
       ${searchHtml}
-      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページ（測定結果・前回比・推移グラフ・目標履歴）を、選手本人に見えている内容のままで見られます（閲覧専用）。測定値の入力、選手情報の編集、選手の削除は、名前の下のリンクから行えます。すでに入っている測定記録の編集は、選手の個人ページから行えます。名前で探すときは、一覧の上の検索欄に名前（の一部）を入れてください。</p>
+      <p class="note" style="margin:0 0 10px;">選手の名前を選ぶと、その選手の個人ページを、選手本人に見えている内容のままで見られます。</p>
+      ${infoDetails("指導者画面の使い方", `<p style="font-size:13.5px;margin-top:8px;">個人ページでは、測定結果・前回比・推移グラフ・目標履歴が見られます。測定値の入力、選手情報の編集、選手の削除は、名前の下のリンクから行えます。すでに入っている測定記録の編集は、選手の個人ページから行えます。</p>
+        <p style="font-size:13.5px;margin-top:4px;">名前で探すときは、上の検索欄に名前（の一部）を入れてください。</p>`)}
+      <div style="margin-top:10px;"></div>
       ${attentionCount ? `<p class="attention-line">⚠ 注意したい選手 ${attentionCount}名（疲労感・体の痛みが高い、または睡眠が短い選手がいます）</p>` : ""}
       <div class="tbl-scroll">
         <table class="coach-list">
@@ -6622,9 +6637,10 @@ async function coachPage(env, team, notice = "", opts = {}) {
           ${avgRowHtml}
         </table>
       </div>
-      <p class="note">単位：身長は cm、体重・筋肉量・除脂肪量は kg、体脂肪率・骨格筋率は %、睡眠は時間、疲労感・体の痛みは1〜10（疲労感は数字が大きいほど疲れが強く、体の痛みは数字が大きいほど痛みが強い）です。除脂肪量は、体重と体脂肪率から自動で計算した値です。測定値は、各選手の項目ごとの最新値（値が入っている直近の測定記録の値）です。いちばん新しい回の値ではない項目には、その回の日付を小さく添えています。睡眠・疲労感・体の痛みは各選手の最新のコンディショニング記録（日々の記録）を表示しています。${cur.length ? `チーム平均は各選手の項目ごとの最新値の平均で、睡眠・疲労感・体の痛みの平均は最新のコンディショニング記録がある選手だけを対象にしています。表は横にスクロールできます。` : ""}</p>
-      <p class="note">名前の横の「⚠」は、次のどれかに当たる選手です：最新の記録で疲労感と体の痛みの平均が8を超えた／どちらか一方が9を超えた／直近5件の疲労感・体の痛みの平均が8を超えた／睡眠時間が6時間未満。最新の記録が条件に当たる場合は、該当する欄が赤くなります。</p>
-      <p class="note">「パスワード」の列は指導者だけに表示されます。「自分の好きな数字」を設定した選手はその数字が、設定していない選手は「電話番号がパスワード」と出ます。本人がパスワードを忘れたときは、この数字を本人に伝えてください。</p>
+      ${infoDetails("表の見方", `<p style="font-size:13.5px;margin-top:8px;">単位：身長は cm、体重・筋肉量・除脂肪量は kg、体脂肪率・骨格筋率は %、睡眠は時間、疲労感・体の痛みは1〜10（数字が大きいほど疲れ・痛みが強い）です。除脂肪量は、体重と体脂肪率から自動で計算した値です。</p>
+        <p style="font-size:13.5px;margin-top:4px;">測定値は、各選手の項目ごとの最新値（値が入っている直近の測定記録の値）です。いちばん新しい回の値ではない項目には、その回の日付を小さく添えています。睡眠・疲労感・体の痛みは、各選手の最新のコンディショニング記録（日々の記録）です。${cur.length ? `チーム平均は各選手の項目ごとの最新値の平均で、睡眠・疲労感・体の痛みの平均は、最新のコンディショニング記録がある選手だけを対象にしています。` : ""}表は横にスクロールできます。</p>
+        <p style="font-size:13.5px;margin-top:4px;">名前の横の「⚠」は、次のどれかに当たる選手です：最新の記録で疲労感と体の痛みの平均が8を超えた／どちらか一方が9を超えた／直近5件の疲労感・体の痛みの平均が8を超えた／睡眠時間が6時間未満。最新の記録が条件に当たる場合は、該当する欄が赤くなります。</p>
+        <p style="font-size:13.5px;margin-top:4px;">「パスワード」の列は指導者だけに表示されます。「自分の好きな数字」を設定した選手はその数字が、設定していない選手は「電話番号がパスワード」と出ます。本人がパスワードを忘れたときは、この数字を本人に伝えてください。</p>`)}
     </div>`;
   }
 
@@ -6654,7 +6670,7 @@ async function coachPage(env, team, notice = "", opts = {}) {
     <form method="POST" action="/t/${esc(team.slug)}/coach/broadcast-comment" onsubmit="return confirm('選手全員（${members.length}名）にこのコメントを送信します。よろしいですか？');" style="margin-top:10px;">
       <label>全員へのコメント</label>
       <textarea name="body" rows="3" required maxlength="500" placeholder="例：今週の測定、おつかれさまでした。次回までによく寝て、朝ごはんをしっかり食べましょう">${esc(opts.broadcastBody || "")}</textarea>
-      <p class="note">500文字まで。送信すると全員の個人ページにすぐ表示されます。あとから直したいときは、各選手の個人ページで、その選手の分だけ編集・削除できます。</p>
+      <p class="note">500文字まで。送信すると全員の個人ページにすぐ表示されます（あとから直すときは、各選手の個人ページで編集・削除できます）。</p>
       <button class="btn orange" type="submit">全員に送信する</button>
     </form>
   </div>`;
@@ -6671,7 +6687,8 @@ async function coachPage(env, team, notice = "", opts = {}) {
   body += `
   <h2>追加の測定項目（チーム共通）</h2>
   <div class="card">
-    <p style="font-size:14px;">固定の項目（身長・体重・筋肉量・体脂肪率・骨格筋率・FFMI）のほかに、このチーム全員で使う測定項目を追加できます。追加した項目は、選手の測定入力フォームと、個人ページの推移表・グラフ、全記録CSVに出ます。</p>
+    <p style="font-size:14px;">固定の項目（身長・体重・筋肉量・体脂肪率・骨格筋率・FFMI）のほかに、このチーム全員で使う測定項目を追加できます。</p>
+    ${infoDetails("追加した項目の出る場所", `<p style="font-size:13.5px;margin-top:8px;">追加した項目は、選手の測定入力フォームと、個人ページの推移表・グラフ、全記録CSVに出ます。</p>`)}
     ${measureItems.length ? `<table class="left" style="margin-top:10px;"><tr><th>項目名</th><th>単位</th><th>操作</th></tr>${measureItems.map((it) => `<tr><td>${esc(it.name)}</td><td>${esc(it.unit || "—")}</td><td style="white-space:nowrap;"><a href="/t/${esc(team.slug)}/measure-item/${it.id}/edit">編集</a>　<form method="POST" action="/t/${esc(team.slug)}/measure-item/${it.id}/delete" onsubmit="return confirm('この項目を削除しますか？この項目の記録値もすべて削除され、元に戻せません。');" style="display:inline;"><button type="submit" style="background:none;border:none;color:#B3261E;font:inherit;font-size:13px;cursor:pointer;padding:0;">削除</button></form></td></tr>`).join("")}</table>` : `<p style="font-size:14px;margin-top:8px;">追加の項目はまだありません。</p>`}
     <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/measure-item/new">項目を追加する</a></p>
     <p class="note">項目を削除すると、その項目の記録値もすべて削除されます（元に戻せません）。項目名・単位の変更では、記録値はそのまま残ります。</p>
@@ -6685,7 +6702,8 @@ async function coachPage(env, team, notice = "", opts = {}) {
     <p><a class="btn orange" href="/t/${esc(team.slug)}/export-latest.csv">最新の一覧をCSVでダウンロード</a></p>
     <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/export-all.csv">全記録をCSVでダウンロード</a></p>
     <p style="margin-top:10px;"><a class="btn orange" href="/t/${esc(team.slug)}/export-conditioning.csv">コンディショニング記録をCSVでダウンロード</a></p>
-    <p class="note">「最新の一覧」は選手1人＝1行で、その選手の最新の測定値です。「全記録」は1回の記録＝1行で、目標・振り返り・のびしろメモと、追加の測定項目の値も含みます。「コンディショニング記録」は、日々のコンディショニング記録（睡眠時間・疲労感・体の痛み）を1件＝1行で出したものです。ダウンロードできるのは、このチームの指導者（と運営）だけです。</p>
+    ${infoDetails("CSVの内容", `<p style="font-size:13.5px;margin-top:8px;">「最新の一覧」は選手1人＝1行で、その選手の最新の測定値です。「全記録」は1回の記録＝1行で、目標・振り返り・のびしろメモと、追加の測定項目の値も含みます。「コンディショニング記録」は、日々のコンディショニング記録（睡眠時間・疲労感・体の痛み）を1件＝1行で出したものです。</p>
+        <p style="font-size:13.5px;margin-top:4px;">ダウンロードできるのは、このチームの指導者（と運営）だけです。</p>`)}
   </div>
   <form method="POST" action="/t/${esc(team.slug)}/coach-logout" style="margin-top:20px;"><button class="btn" type="submit" style="background:#fff;color:#2B2622;border:1px solid var(--line);">指導者ログインをログアウト</button></form>`;
   return layout({ title: "指導者画面", headerSub: `${team.name}｜指導者画面`, body, badge: teamBadge(team) });
@@ -8130,7 +8148,8 @@ function topPage(loginError = "", registerError = "", coachError = "") {
   const body = `
   <h2>のびしろノートとは</h2>
   <div class="card">
-    <p style="font-size:14px;">測った記録や、講習や日々の学んだことを書き残していくノートです。自分の変化が見えるから、次に頑張ることが分かります。また学んだことを記録することで反復でき、知識となって蓄えられます。続けることが、成長の力になります。</p>
+    <p style="font-size:14px;">測った記録や、日々の学びを書き残していくノートです。自分の変化が見えるから、次に頑張ることが分かります。</p>
+    ${infoDetails("このノートについて", `<p style="font-size:13.5px;margin-top:8px;">学んだことを記録すると、あとから振り返って反復でき、知識として蓄えられます。続けることが、成長の力になります。</p>`)}
   </div>
   ${accSection("sec-login", "個人ログイン", { open: !!loginError }, `
     ${loginError ? `<div class="error">${esc(loginError)}</div>` : ""}
@@ -8142,11 +8161,12 @@ function topPage(loginError = "", registerError = "", coachError = "") {
       <input name="password" type="password" inputmode="numeric" required autocomplete="current-password" placeholder="登録したパスワードを入力してください">
       <button class="btn" type="submit">ログイン</button>
     </form>
-    <p class="note">同じパスワードの選手が複数いる場合は、ログインの途中で自分の名前を選ぶ画面が出ます。</p>
-    <p class="note">個人ページは、登録した本人だけが見られます。他の選手の情報は表示されません（個人情報保護のため）。</p>`)}
+    ${infoDetails("ログインについて", `<p style="font-size:13.5px;margin-top:8px;">同じパスワードの選手が複数いる場合は、ログインの途中で自分の名前を選ぶ画面が出ます。</p>
+        <p style="font-size:13.5px;margin-top:4px;">個人ページは、登録した本人だけが見られます。他の選手の情報は表示されません（個人情報保護のため）。</p>`)}`)}
   ${accSection("sec-coach-login", "指導者ログイン", { open: !!coachError }, `
     ${coachError ? `<div class="error">${esc(coachError)}</div>` : ""}
-    <p style="font-size:13.5px;">指導者の方は、「チームコード」と「指導者コード」の両方を入力して入ってください。指導者画面と、全選手の個人ページ（閲覧専用）が見られます。見られるのは、ご自身のチームの情報だけです。選手が知っているチームコードだけでは開けません。</p>
+    <p style="font-size:13.5px;">指導者の方は、「チームコード」と「指導者コード」の両方を入力して入ってください。</p>
+    ${infoDetails("指導者ログインについて", `<p style="font-size:13.5px;margin-top:8px;">指導者画面と、全選手の個人ページ（閲覧専用）が見られます。見られるのは、ご自身のチームの情報だけです。選手が知っているチームコードだけでは開けません。</p>`)}
     <form method="POST" action="/coach-login">
       <label>チームコード</label>
       <input name="code" type="text" required autocomplete="username" placeholder="チームから案内されたコード">
@@ -8156,13 +8176,14 @@ function topPage(loginError = "", registerError = "", coachError = "") {
     </form>`)}
   ${accSection("sec-register", "新規登録", { open: !!registerError }, `
     ${registerError ? `<div class="error">${esc(registerError)}</div>` : ""}
-    <p style="font-size:13.5px;">まだ登録していない方は、チームコード（ID）を入力して登録画面へ進んでください。登録は名前と電話番号だけです。パスワードは、電話番号のままか、自分の好きな数字（4桁以上の数字）かを選べます。</p>
+    <p style="font-size:13.5px;">まだ登録していない方は、チームコード（ID）を入力して登録画面へ進んでください。</p>
+    ${infoDetails("登録について", `<p style="font-size:13.5px;margin-top:8px;">登録は名前と電話番号だけです。パスワードは、電話番号のままか、自分の好きな数字（4桁以上の数字）かを選べます。</p>`)}
     <form method="POST" action="/register-start">
       <label>チームコード（ID）</label>
       <input name="code" type="text" required autocomplete="off" placeholder="チームから案内されたコード">
       <button class="btn orange" type="submit">新規登録へ進む</button>
     </form>
-    <p class="note">このノートは、チームコードをお持ちの方専用です。チームコードをお持ちでない方は登録・利用できません。</p>`)}
+    <p class="note">このノートはチームコードをお持ちの方専用で、お持ちでない方は登録・利用できません。</p>`)}
   <div class="card">
     <p style="font-size:14px;">チームの専用URL（QRコード）の案内がある場合は、そちらからも入れます。</p>
   </div>
