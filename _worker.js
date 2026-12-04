@@ -1002,6 +1002,258 @@ function manifestResponse() {
   });
 }
 
+/* ================= プッシュ通知（Web Push。2026-12-04 本人指示で追加・神戸国際専用） =================
+   指導者が選手へコメントを投稿したとき（個別コメント・全員への一斉コメントのどちらも）、
+   その選手が個人ページで「通知を受け取る」を押して許可した端末へ Web Push を送る。
+   - 文面は汎用文のみ（タイトル「のびしろノート」／本文「指導者からコメントが届きました」）。
+     コメント本文は通知に含めない。タップすると本人の個人ページへ遷移する。
+   - VAPID公開鍵はこの専用インスタンス専用のもの（下記定数。公開鍵は公開情報）。
+     秘密鍵はコード・DB・GitHubのどこにも置かず、Pagesプロジェクトのシークレット
+     VAPID_PRIVATE_JWK（EC P-256 の JWK を JSON 文字列にしたもの）から読む。
+     シークレット未設定の環境では送信を静かにスキップする（コメント投稿は成功扱い）。
+   - Service Worker はプッシュ受信に必要な最小限だけ（キャッシュ・オフライン機能なし）。
+   - 購読は push_subscriptions に端末（endpoint）単位で保存し、登録・解除は
+     選手本人のセッションでのみ可能。失効した購読（404/410）は送信時に掃除する */
+const VAPID_PUBLIC_KEY = "BLSRq75maurhpOhnZr3GpVK_Ys-l1AnTH3l-23Q4Pywt0jTJ9k5YZlhZ33nVhk0P0iNFvkl56Rr7wmOcE8U_2GI";
+const VAPID_SUBJECT = "https://nobishiro-kobe-kokusai.pages.dev/";
+
+function b64urlToBytes(s) {
+  const b64 = String(s).replace(/-/g, "+").replace(/_/g, "/");
+  const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
+  const bin = atob(b64 + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64url(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/* Service Worker 本体（push と notificationclick だけ。install/fetch は持たない＝
+   キャッシュもオフライン動作もしない） */
+const PUSH_SW_JS = [
+  "self.addEventListener('push', function (event) {",
+  "  var data = { title: 'のびしろノート', body: '指導者からコメントが届きました', url: '/' };",
+  "  try {",
+  "    if (event.data) {",
+  "      var j = event.data.json();",
+  "      if (j) { if (j.title) data.title = j.title; if (j.body) data.body = j.body; if (j.url) data.url = j.url; }",
+  "    }",
+  "  } catch (e) {}",
+  "  event.waitUntil(self.registration.showNotification(data.title, { body: data.body, icon: '/icons/icon-192.png', data: { url: data.url } }));",
+  "});",
+  "self.addEventListener('notificationclick', function (event) {",
+  "  event.notification.close();",
+  "  var url = (event.notification.data && event.notification.data.url) || '/';",
+  "  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {",
+  "    for (var i = 0; i < list.length; i++) {",
+  "      if ('focus' in list[i]) { try { list[i].navigate(url); } catch (e) {} return list[i].focus(); }",
+  "    }",
+  "    if (clients.openWindow) return clients.openWindow(url);",
+  "  }));",
+  "});",
+  "",
+].join("\n");
+
+function pushSwResponse() {
+  return new Response(PUSH_SW_JS, {
+    headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache" },
+  });
+}
+
+/* VAPID の JWT（ES256）を作る。秘密鍵はシークレット VAPID_PRIVATE_JWK から読む。
+   未設定・形式不正のときは null を返し、呼び出し側は送信をスキップする */
+async function vapidJwt(env, endpoint) {
+  const raw = env.VAPID_PRIVATE_JWK;
+  if (!raw) return null;
+  let jwk = null;
+  try { jwk = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return null; }
+  if (!jwk || !jwk.d || !jwk.x || !jwk.y) return null;
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, d: jwk.d },
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+  const enc = new TextEncoder();
+  const header = bytesToB64url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payload = bytesToB64url(enc.encode(JSON.stringify({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: VAPID_SUBJECT,
+  })));
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${header}.${payload}`));
+  return `${header}.${payload}.${bytesToB64url(new Uint8Array(sig))}`;
+}
+
+/* ペイロードの暗号化（aes128gcm。RFC 8291 / RFC 8188） */
+async function webPushEncrypt(p256dh, auth, payloadStr) {
+  const uaPublic = b64urlToBytes(p256dh);
+  const authSecret = b64urlToBytes(auth);
+  const asKeys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", asKeys.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, asKeys.privateKey, 256));
+  const enc = new TextEncoder();
+  const hkdf = async (salt, ikm, info, len) => {
+    const k = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, k, len * 8));
+  };
+  const ikmInfo = new Uint8Array([...enc.encode("WebPush: info\0"), ...uaPublic, ...asPublic]);
+  const ikm = await hkdf(authSecret, ecdhSecret, ikmInfo, 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const plain = new Uint8Array([...enc.encode(payloadStr), 0x02]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, plain));
+  const head = new Uint8Array(16 + 4 + 1 + asPublic.length);
+  head.set(salt, 0);
+  new DataView(head.buffer).setUint32(16, 4096);
+  head[20] = asPublic.length;
+  head.set(asPublic, 21);
+  const body = new Uint8Array(head.length + cipher.length);
+  body.set(head, 0);
+  body.set(cipher, head.length);
+  return body;
+}
+
+/* 1件の購読先へ送信する。戻り値は Push サービスの HTTP ステータス（送信を
+   スキップしたときは null）。例外は呼び出し側で握りつぶす前提 */
+async function sendWebPush(env, sub, payloadObj) {
+  const jwt = await vapidJwt(env, sub.endpoint);
+  if (!jwt) return null;
+  const body = await webPushEncrypt(sub.p256dh, sub.auth, JSON.stringify(payloadObj));
+  const res = await fetch(sub.endpoint, {
+    method: "POST",
+    headers: {
+      "Authorization": `vapid t=${jwt}, k=${VAPID_PUBLIC_KEY}`,
+      "Content-Encoding": "aes128gcm",
+      "Content-Type": "application/octet-stream",
+      "TTL": "86400",
+    },
+    body,
+  });
+  return res.status;
+}
+
+/* 指導者コメントの通知送信本体。全体を try/catch で包み、失敗しても呼び出し側
+   （コメント投稿）には一切影響させない。ペイロードは汎用文のみで、コメント本文は
+   含めない。失効した購読（404/410）はその場で削除する */
+async function notifyCoachCommentPush(env, team, memberIds) {
+  try {
+    if (!env.VAPID_PRIVATE_JWK) return;
+    const ids = [...new Set((memberIds || []).map((n) => Number(n)).filter((n) => n > 0))];
+    for (const mid of ids) {
+      const res = await env.DB.prepare("SELECT * FROM push_subscriptions WHERE member_id = ?").bind(mid).all();
+      for (const sub of res.results || []) {
+        try {
+          const status = await sendWebPush(env, sub, {
+            title: "のびしろノート",
+            body: "指導者からコメントが届きました",
+            url: `/t/${team.slug}/member/${mid}`,
+          });
+          if (status === 404 || status === 410) {
+            await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run();
+          }
+        } catch (e) { /* 1件の失敗で残りを止めない */ }
+      }
+    }
+  } catch (e) { /* 通知は付随処理。失敗してもコメント投稿は成功扱いにする */ }
+}
+
+/* コメント投稿後の通知予約。ctx があれば waitUntil に載せ、レスポンスを
+   待たせない。ctx が無い環境でも fire-and-forget で投げ、例外は出さない */
+function scheduleCoachCommentPush(ctx, env, team, memberIds) {
+  try {
+    const p = notifyCoachCommentPush(env, team, memberIds);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+  } catch (e) { /* 通知は付随処理 */ }
+}
+
+/* 個人ページ（本人ビュー）に出すプッシュ通知の案内カード＋操作スクリプト。
+   この端末の購読状態を見て「通知を受け取る／通知を解除する」を出し分ける。
+   登録・解除の POST 先は本人のセッションでのみ受け付けるルート（handleTeam 側） */
+function pushNoticeHtml(team, member) {
+  const base = `/t/${esc(team.slug)}/member/${member.id}`;
+  return `
+    <div class="card" style="padding:12px 14px;">
+      <p style="font-size:14px;font-weight:800;">プッシュ通知</p>
+      <p class="note" style="margin-top:4px;">指導者からコメントが届いたときに、この端末へ通知します。通知は端末ごとに設定できます。</p>
+      <p class="note" style="margin-top:4px;">iPhoneでは、ホーム画面に追加してから開いた状態でないとプッシュ通知を使えません。ブラウザの共有メニューから「ホーム画面に追加」して、追加したアイコンから開いてください。</p>
+      <p style="margin-top:10px;">
+        <button type="button" class="btn orange" id="push-enable" style="display:none;">通知を受け取る</button>
+        <button type="button" class="btn" id="push-disable" style="display:none;">通知を解除する</button>
+      </p>
+      <p class="note" id="push-status" style="margin-top:6px;"></p>
+    </div>
+    <script>
+    (function () {
+      var PUBLIC_KEY = "${VAPID_PUBLIC_KEY}";
+      var SUB_URL = "${base}/push-subscribe";
+      var UNSUB_URL = "${base}/push-unsubscribe";
+      var enableBtn = document.getElementById("push-enable");
+      var disableBtn = document.getElementById("push-disable");
+      var statusEl = document.getElementById("push-status");
+      function setStatus(t) { if (statusEl) statusEl.textContent = t || ""; }
+      function supported() { return ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window); }
+      function urlB64ToUint8Array(s) {
+        var pad = "=".repeat((4 - (s.length % 4)) % 4);
+        var b64 = (s + pad).replace(/-/g, "+").replace(/_/g, "/");
+        var raw = atob(b64);
+        var out = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+        return out;
+      }
+      function refresh() {
+        if (!supported()) { setStatus("この端末・ブラウザではプッシュ通知を使えません。"); return; }
+        navigator.serviceWorker.register("/sw.js").then(function (reg) {
+          return reg.pushManager.getSubscription();
+        }).then(function (sub) {
+          if (sub) {
+            enableBtn.style.display = "none";
+            disableBtn.style.display = "";
+            setStatus("この端末で通知を受け取っています。");
+          } else {
+            enableBtn.style.display = "";
+            disableBtn.style.display = "none";
+            setStatus("");
+          }
+        }).catch(function () { enableBtn.style.display = ""; });
+      }
+      if (enableBtn) enableBtn.addEventListener("click", function () {
+        if (!supported()) { setStatus("この端末・ブラウザではプッシュ通知を使えません。"); return; }
+        Notification.requestPermission().then(function (perm) {
+          if (perm !== "granted") { setStatus("通知が許可されませんでした。端末・ブラウザの設定で通知を許可してください。"); return; }
+          navigator.serviceWorker.register("/sw.js").then(function (reg) {
+            return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(PUBLIC_KEY) });
+          }).then(function (sub) {
+            return fetch(SUB_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub) });
+          }).then(function (res) {
+            if (!res.ok) throw new Error("subscribe failed");
+            refresh();
+          }).catch(function () { setStatus("通知の設定に失敗しました。時間をおいて再度お試しください。"); });
+        });
+      });
+      if (disableBtn) disableBtn.addEventListener("click", function () {
+        navigator.serviceWorker.register("/sw.js").then(function (reg) {
+          return reg.pushManager.getSubscription();
+        }).then(function (sub) {
+          if (!sub) { refresh(); return null; }
+          var endpoint = sub.endpoint;
+          return fetch(UNSUB_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: endpoint }) })
+            .then(function () { return sub.unsubscribe(); });
+        }).then(function () { refresh(); })
+          .catch(function () { setStatus("通知の解除に失敗しました。時間をおいて再度お試しください。"); });
+      });
+      refresh();
+    })();
+    </script>`;
+}
+
 /* ================= ユーティリティ ================= */
 
 function esc(s) {
@@ -1551,6 +1803,21 @@ const SCHEMA = [
     created_at TEXT NOT NULL,
     updated_at TEXT,
     UNIQUE (member_id, log_date)
+  )`,
+  /* プッシュ通知の購読（2026-12-04 本人指示で追加・神戸国際専用）：選手が個人ページで
+     「通知を受け取る」を押して許可した端末ごとに1行（endpoint が端末＝ブラウザの購読先）。
+     登録・解除は選手本人のセッションでのみ可能。失効した購読（Push サービスから
+     404/410 が返るもの）は送信時に削除する。VAPID秘密鍵はこのテーブルにもコードにも
+     置かず、Pagesプロジェクトのシークレット（VAPID_PRIVATE_JWK）で持つ */
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    team_id INTEGER NOT NULL,
+    member_id INTEGER NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
   )`,
 ];
 
@@ -3041,6 +3308,7 @@ async function adminBackupJson(env) {
     memos: await all("SELECT * FROM memos ORDER BY id ASC"),
     coach_comments: await all("SELECT * FROM coach_comments ORDER BY id ASC"),
     goals: await all("SELECT * FROM goals ORDER BY id ASC"),
+    push_subscriptions: await all("SELECT * FROM push_subscriptions ORDER BY id ASC"),
     meal_logs: await all("SELECT * FROM meal_logs ORDER BY id ASC"),
     meal_calories: await all("SELECT * FROM meal_calories ORDER BY id ASC"),
     /* 食事写真はバイナリ本体（data）を含めず、メタ情報だけを含める（2026-12-01）。
@@ -3235,6 +3503,7 @@ async function handleAdmin(env, request, url, path) {
     await env.DB.prepare("DELETE FROM training_items WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM memos WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM coach_comments WHERE team_id = ?").bind(team.id).run();
+    await env.DB.prepare("DELETE FROM push_subscriptions WHERE team_id = ?").bind(team.id).run();
     await env.DB.prepare("DELETE FROM goals WHERE team_id = ?").bind(team.id).run();
     await deleteMealPhotoObjectsForTeam(env, team.id);
     await env.DB.prepare("DELETE FROM meal_photos WHERE team_id = ?").bind(team.id).run();
@@ -3605,6 +3874,7 @@ async function deleteMemberCompletely(env, team, member) {
   await env.DB.prepare("DELETE FROM conditioning_logs WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM memos WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM coach_comments WHERE member_id = ?").bind(member.id).run();
+  await env.DB.prepare("DELETE FROM push_subscriptions WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM goals WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM sessions WHERE member_id = ?").bind(member.id).run();
   await env.DB.prepare("DELETE FROM members WHERE id = ? AND team_id = ?").bind(member.id, team.id).run();
@@ -5851,6 +6121,11 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
       <p class="note" style="margin-top:4px;">目安の摂取カロリーの計算に使っています。</p>` : `<p style="font-size:13px;margin-top:6px;">プロフィール（生年月日・性別）が未登録です。登録すると、「目安の摂取カロリー」がより正確に計算できます。${gradeOf(member) !== null ? `学年は <b>${gradeOf(member)}年</b> で登録されています。` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを登録する</a></p>`}
     </div>`;
   }
+  /* プッシュ通知の案内・設定カード（本人ビューだけ。2026-12-04 本人指示で追加）。
+     指導者ビュー・管理者ビューには出さない（購読は本人の端末の操作のため） */
+  if (ownView) {
+    body += pushNoticeHtml(team, member);
+  }
   if (!latest) {
     body += `
     <h2>まだ記録がありません</h2>
@@ -6567,7 +6842,7 @@ async function coachExportConditioningCsv(env, team) {
   return csvDownload(lines, team, "コンディショニング記録", "conditioning");
 }
 
-async function handleTeam(env, request, url, path) {
+async function handleTeam(env, request, url, path, ctx) {
   const method = request.method;
   const m = path.match(/^\/t\/([a-z0-9-]+)(\/.*)?$/);
   if (!m) return html("Not found", 404);
@@ -6800,6 +7075,8 @@ async function handleTeam(env, request, url, path) {
         "INSERT INTO coach_comments (team_id, member_id, body, broadcast, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)"
       ).bind(team.id, m.id, parsed.body, ts, ts).run();
     }
+    /* プッシュ通知（付随処理。失敗しても一斉送信は成功扱い。2026-12-04 追加） */
+    scheduleCoachCommentPush(ctx, env, team, targets.map((t) => t.id));
     return redirect(`/t/${team.slug}/coach?msg=${encodeURIComponent(`選手全員（${targets.length}名）にコメントを送信しました`)}`);
   }
 
@@ -7093,6 +7370,46 @@ async function handleTeam(env, request, url, path) {
     }
     if (method === "GET") return html(await inputFormPage(env, team, member, "", null, true));
     if (method === "POST") return createMeasurementRecord(env, team, member, request, true);
+  }
+
+  /* プッシュ通知の購読登録・解除（2026-12-04 本人指示で追加）。
+     選手本人のセッションでのみ操作でき、他人の購読は操作できない。
+     登録は endpoint（端末＝ブラウザの購読先）単位で、同じ endpoint は
+     本人に紐づけ直す（上書き）。解除は自分の購読行だけを消す */
+  const pushRoute = rest.match(/^\/member\/(\d+)\/push-(subscribe|unsubscribe)$/);
+  if (pushRoute && method === "POST") {
+    const jsonRes = (obj, status = 200) => new Response(JSON.stringify(obj), {
+      status,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    });
+    const targetId = Number(pushRoute[1]);
+    if (!ownMemberId || ownMemberId !== targetId) return jsonRes({ ok: false, error: "forbidden" }, 403);
+    const member = await getMember(env, team.id, targetId);
+    if (!member) return jsonRes({ ok: false, error: "not_found" }, 404);
+    let data = null;
+    try { data = await request.json(); } catch (e) { data = null; }
+    const endpoint = data && typeof data.endpoint === "string" ? data.endpoint.trim() : "";
+    if (!endpoint || endpoint.length > 1000 || !/^https:\/\//.test(endpoint)) {
+      return jsonRes({ ok: false, error: "bad_endpoint" }, 400);
+    }
+    if (pushRoute[2] === "subscribe") {
+      const keys = (data && data.keys) || {};
+      const p256dh = typeof keys.p256dh === "string" ? keys.p256dh.trim() : "";
+      const auth = typeof keys.auth === "string" ? keys.auth.trim() : "";
+      if (!p256dh || p256dh.length > 300 || !auth || auth.length > 100) {
+        return jsonRes({ ok: false, error: "bad_keys" }, 400);
+      }
+      const ts = nowIso();
+      await env.DB.prepare(
+        `INSERT INTO push_subscriptions (team_id, member_id, endpoint, p256dh, auth, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET team_id = excluded.team_id, member_id = excluded.member_id,
+           p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at`
+      ).bind(team.id, member.id, endpoint, p256dh, auth, ts, ts).run();
+      return jsonRes({ ok: true });
+    }
+    await env.DB.prepare("DELETE FROM push_subscriptions WHERE member_id = ? AND endpoint = ?").bind(member.id, endpoint).run();
+    return jsonRes({ ok: true });
   }
 
   /* 個人ページ */
@@ -7723,6 +8040,8 @@ async function handleTeam(env, request, url, path) {
     await env.DB.prepare(
       "INSERT INTO coach_comments (team_id, member_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
     ).bind(team.id, g.member.id, parsed.body, nowIso(), nowIso()).run();
+    /* プッシュ通知（付随処理。失敗してもコメント投稿は成功扱い。2026-12-04 追加） */
+    scheduleCoachCommentPush(ctx, env, team, [g.member.id]);
     return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent("コメントを書きました")}`);
   }
 
@@ -7943,6 +8262,7 @@ export default {
     try {
       /* ホーム画面追加（manifest・アイコン）は DB 接続前でも配信する */
       if (request.method === "GET") {
+        if (path === "/sw.js") return pushSwResponse();
         if (path === "/manifest.webmanifest") return manifestResponse();
         if (path === "/robots.txt") return robotsTxtResponse();
         if (path === "/sitemap.xml") return sitemapXmlResponse();
@@ -7974,7 +8294,7 @@ export default {
       if (path === "/coach-login" && request.method === "POST") return await handleTopCoachLogin(env, request);
       if (path === "/register-start" && request.method === "POST") return await handleRegisterStart(env, request);
       if (path === "/admin" || path.startsWith("/admin/")) return withNoindex(await handleAdmin(env, request, url, path));
-      if (path.startsWith("/t/")) return withNoindex(await handleTeam(env, request, url, path));
+      if (path.startsWith("/t/")) return withNoindex(await handleTeam(env, request, url, path, ctx));
       return html("Not found", 404);
     } catch (e) {
       return html(layout({

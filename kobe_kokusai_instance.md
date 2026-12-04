@@ -464,3 +464,26 @@ cd ~/workspace/side_business/bunt_app
   - **未確認**：本番環境での通し確認（実際のチームでの指導者ログイン→一覧確認）は、管理者パスワード設定・チーム作成が未完了のため未実施（従来どおり）。下記スクリーンショットはモックD1で実ワーカーが生成したHTMLをローカル描画したもの（表示内容は公開版と同一のコード）。
 - 確認用スクリーンショット（分割2枚）：~/workspace/tairyu_club/kobe_calorie_only_check/calorie_list_upper.png（日付選択＋見出し）／ calorie_list_lower.png（山内 敬太＝3,200 kcal、村上 涼亮・田村 凌季・名簿外 太郎＝未入力）
 - GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映し、読み返して一致を確認する（コミット・blob SHA は同期記録 ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存）。
+
+## プッシュ通知（Web Push）の追加（2026-12-04・本人指示）
+
+本人の指示：通常版（本番）への導入とあわせて、神戸国際専用版にもプッシュ通知を入れる。仕様は本人の指示どおり（下記）で、範囲の拡大はしていない。
+
+- 変更は専用コピー **~/workspace/tairyu_club/kobe_system/_worker.js** のみ。本番共用の元コード（system/）は未編集（参照のみ。本番側のプッシュ実装は別途進行中のものを流用せず、神戸専用に新規実装した。VAPID鍵・購読・向き先はすべて神戸専用に分離）。本番 mealpower-support へはデプロイしていない。変更前の控え：~/workspace/tairyu_club/backups/_worker.js.bak-20261204-prepush。
+- 変更内容：
+  1. **送信タイミング**：指導者が選手へコメントを投稿したとき（個人ページからの個別コメント／指導者画面からの全員への一斉コメントのどちらも）、投稿処理の完了後に、その選手の購読先へ送信する。送信は ctx.waitUntil に載せた付随処理で、全体を例外から切り離してあるため、送信に失敗してもコメント投稿は成功扱いになる（シークレット未設定の環境では送信自体を静かにスキップすることも検証済み）。
+  2. **文面は汎用文のみ**：タイトル「のびしろノート」／本文「指導者からコメントが届きました」。コメント本文はペイロードに含めない（検証で復号して確認）。タップすると本人の個人ページ（/t/:slug/member/:id）へ遷移する。
+  3. **購読の保存**：新テーブル push_subscriptions（選手×端末＝endpoint 単位。SCHEMA に CREATE TABLE IF NOT EXISTS で追加し、既存DBにも初回アクセスで自動作成）。選手削除・チーム削除では連動削除し、管理画面のバックアップJSONにも含めた。
+  4. **登録・解除のルート**：POST /t/:slug/member/:id/push-subscribe ／ push-unsubscribe。選手本人のセッションでのみ操作でき、他人（他選手・未ログイン）は403。endpoint は https のみ・長さ制限つきで検証する。解除は自分の購読行だけを消す。
+  5. **個人ページの導線（本人ビューだけ）**：プロフィールカードの直下に「プッシュ通知」カードを追加。この端末の購読状態を見て「通知を受け取る」「通知を解除する」を出し分ける。iPhone向けの短い案内（ホーム画面に追加してから開いた状態でないと使えない旨）も常時表示する。指導者ビュー・管理者ビューには出さない。
+  6. **Service Worker**：GET /sw.js で配信。push と notificationclick の2イベントだけの最小構成で、キャッシュ・オフライン機能（install/fetch/caches）は入れていない。
+  7. **暗号化・署名**：ペイロードは aes128gcm（RFC 8291）で暗号化し、VAPID は ES256 の JWT で署名する（WebCrypto で実装）。失効した購読（Push サービスから 404/410）が返れば、その購読行をその場で削除する。
+  8. **VAPID鍵（神戸国際専用）**：鍵ペアは神戸国際専用に新規生成した。公開鍵はコード内の定数（公開情報）。**秘密鍵はコード・DB・GitHubのどこにも置かず**、Pagesプロジェクト nobishiro-kobe-kokusai のシークレット **VAPID_PRIVATE_JWK**（secret_text、production／preview の両方）として Cloudflare API（PATCH）で設定済み。設定時に既存の D1 バインディング（DB）が保持されることも確認した。API応答では値は伏せ字で返り、読み出すことはできない。ローカルの控えは ~/workspace/tairyu_club/kobe_vapid_secret.local.json（権限600。GitHubバックアップの対象外）にだけ置く。
+- デプロイ：nobishiro-kobe-kokusai のみ。デプロイID **113ea746**（113ea746-9932-4684-b830-37c0eacbf9cb）。
+- 検証結果：
+  - node --check 構文OK。
+  - ローカル検証（モックD1＝node:sqlite インメモリで実ワーカーを実行。Push送信は fetch を差し替えて傍受し、受信側の復号まで実施）で **全43項目PASS／0 FAIL**：個人ページ（本人）に通知カード・受け取る／解除ボタン・iPhone案内・購読POST先と公開鍵が出る／指導者ビューには出ない／購読登録が本人セッションでのみでき（他人403・未ログイン403・http の endpoint は400）DBへ保存される／個別コメント投稿で、その選手の購読先へだけ送信処理が呼ばれ、VAPID JWT の署名検証OK（aud＝送信先 origin、k＝神戸専用公開鍵）／ペイロードを UA 鍵で復号でき、汎用文（タイトル・本文・本人の個人ページURL）だけが入っておりコメント本文は含まれない／一斉コメントでは購読している全選手へ送信され、遷移先は各自の個人ページ／410 を返す購読先にも送信試行され、その行だけDBから掃除される（正常な購読は残る）／解除は本人だけができ、他人の解除は403で消えない／SW は200・JavaScript で配信され、push と notificationclick だけ（caches・fetch・install なし）／シークレット未設定の環境では送信をスキップしつつコメント投稿は成功する／既存機能の回帰なし（トップ・指導者画面・個人ページ200）。
+  - デプロイ後（公開URL）：トップ 200（ロゴ参照あり）、/img/kobe-kokusai-logo.jpg ＝ 200・86,724バイト、/sw.js ＝ 200・application/javascript で push／notificationclick のみ（caches 参照0件）。本番 mealpower-support は無影響（トップ 200・神戸ロゴ参照0件、元コード system/ も未編集）を確認。
+  - **未確認**：実機（スマートフォン）での受信確認は未実施。実際のチームで選手が「通知を受け取る」を押して購読し、指導者のコメント投稿で通知が届くところは、管理者パスワード設定・チーム作成の完了後に実機で確認すること（従来どおり本番環境の画面は直接開けていない）。下記スクリーンショットはモックD1で実ワーカーが生成した個人ページをローカル描画したもの（表示内容は公開版と同一のコード）。
+- 確認用スクリーンショット（分割2枚）：~/workspace/tairyu_club/kobe_push_check/personal_upper.png（ロゴ・プロフィールカード・プッシュ通知カード「通知を受け取る」ボタンとiPhone案内）／ personal_lower.png（食事記録・指導者コメントのセクションと案内エリア）
+- GitHubバックアップ反映：更新後の _worker.js と本記録を非公開リポジトリ mealpower123/nobishiro-kobe-kokusai へ push-files で反映し、読み返して一致を確認する（push前に秘密鍵の値が含まれていないことを grep で確認する。コミット・blob SHA は同期記録 ~/workspace/tairyu_club/kobe_github_backup.muse-github-snapshot-sync.json に保存）。
