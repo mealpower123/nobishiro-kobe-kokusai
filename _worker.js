@@ -1180,11 +1180,11 @@ function scheduleCoachCommentPush(ctx, env, team, memberIds) {
 function pushNoticeHtml(team, member) {
   const base = `/t/${esc(team.slug)}/member/${member.id}`;
   return `
-    <div class="card" style="padding:12px 14px;">
+    <div class="card" style="padding:12px 14px;margin-bottom:10px;">
       <p style="font-size:14px;font-weight:800;">プッシュ通知</p>
-      <p class="note" style="margin-top:4px;">指導者からコメントが届いたときに、この端末へ通知します。通知は端末ごとに設定できます。</p>
-      <p class="note" style="margin-top:4px;">iPhoneでは、ホーム画面に追加してから開いた状態でないとプッシュ通知を使えません。ブラウザの共有メニューから「ホーム画面に追加」して、追加したアイコンから開いてください。</p>
-      <p style="margin-top:10px;">
+      <p class="note" style="margin-top:4px;">指導者のコメントが届いたら、この端末に通知します（端末ごとの設定です）。</p>
+      <p class="note" style="margin-top:4px;">※iPhoneは「ホーム画面に追加」したアイコンから開いたときだけ通知が使えます。</p>
+      <p style="margin-top:8px;">
         <button type="button" class="btn orange" id="push-enable" style="display:none;">通知を受け取る</button>
         <button type="button" class="btn" id="push-disable" style="display:none;">通知を解除する</button>
       </p>
@@ -6100,25 +6100,29 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
   let body = "";
   if (notice) body += `<div class="ok">${esc(notice)}</div>`;
   if (coachView) {
-    body += `<div class="ok">指導者として閲覧しています。選手本人に見えている内容を、そのまま表示しています。測定値の入力と、すでに入っている記録の編集ができます。</div>
+    body += `<div class="ok">指導者として閲覧しています（選手本人と同じ表示です）。測定値の入力と記録の編集ができます。</div>
     <p style="margin-bottom:12px;"><a href="/t/${esc(team.slug)}/coach">← 指導者画面（選手一覧・まとめ）に戻る</a></p>
-    <div class="card" style="margin-bottom:14px;padding:12px 14px;">
+    <div class="card" style="margin-bottom:10px;padding:12px 14px;">
       ${facePhotoBlock}
       <p style="font-size:13px;">パスワード（指導者だけに表示）：${hasCustomPin(member) ? `<b>${esc(member.pw_plain || "")}</b>（自分の好きな数字）` : "電話番号がパスワードです"}</p>
       <p style="font-size:13px;margin-top:6px;">プロフィール：${hasProfile(member) ? `<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）` : "未登録（生年月日・性別）"}／競技：${memberSportEntry(member) ? `<b>${esc(memberSportLabel(member))}</b>` : "未選択（チームの設定で計算）"}／理想体重：${idealWeightOf(member) !== null ? `<b>${fmt1(idealWeightOf(member))}kg</b>` : "未設定"}／学年：${gradeOf(member) !== null ? `<b>${gradeOf(member)}年</b>` : "未設定"}</p>
-      <p class="note" style="margin-top:4px;">本人がパスワードを忘れたときは、この数字を本人に伝えてください。プロフィールは「目安の摂取カロリー」の計算に使います。この表示は、選手本人の画面には出ません。</p>
+      <p class="note" style="margin-top:4px;">パスワードを忘れた本人には、この数字を伝えてください。プロフィールは目安の摂取カロリーの計算に使います（この表示は本人の画面には出ません）。</p>
       <p style="font-size:13px;margin-top:10px;"><a href="/t/${esc(team.slug)}/member/${member.id}/coach-new">測定を入力する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-profile">選手情報を編集する</a>　<a href="/t/${esc(team.slug)}/member/${member.id}/coach-delete" style="color:#B3261E;">この選手を削除する</a></p>
-      <p class="note" style="margin-top:4px;">測定値の入力と編集、選手情報（名前・プロフィール）の編集、選手の削除は、指導者だけが行えます。測定記録の削除は、選手本人だけが行えます。</p>
+      <p class="note" style="margin-top:4px;">測定の入力・編集、選手情報の編集、選手の削除は指導者のみ。測定記録の削除は選手本人のみです。</p>
     </div>`;
   }
+  /* 個人ページ上部の表示整理（2026-12-04 本人指示）：ロゴ（.plogo）は大きさ・置き方とも
+     従来どおり。プロフィール欄・プッシュ通知カードの案内文を短くし、カード間の余白を
+     少し詰めた（表示の整理のみで、機能・データ・文言の意味は変えていない）。
+     指導者ビューのカード・バナー文も同じ方針で短くしてある */
   if (ownView) {
     body += `<form method="POST" action="/t/${esc(team.slug)}/member-logout" style="text-align:right;"><button type="submit" style="background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:12.5px;font-weight:700;cursor:pointer;">ログアウト</button></form>
-    <p class="note">このページは、電話番号でログインした本人だけが見られます。</p>
-    <div class="card" style="padding:12px 14px;">
+    <p class="note">このページは本人だけが見られます。</p>
+    <div class="card" style="padding:12px 14px;margin-bottom:10px;">
       ${facePhotoBlock}
-      <p style="font-size:13px;">パスワードは、いま <b>${hasCustomPin(member) ? "自分の好きな数字" : "電話番号"}</b> になっています。　<a href="/t/${esc(team.slug)}/member/${member.id}/password">パスワードの設定を変更する</a></p>
+      <p style="font-size:13px;">パスワードは、いま <b>${hasCustomPin(member) ? "自分の好きな数字" : "電話番号"}</b> になっています。<a href="/t/${esc(team.slug)}/member/${member.id}/password">パスワードの設定を変更する</a></p>
       ${hasProfile(member) ? `<p style="font-size:13px;margin-top:6px;">プロフィール：<b>${esc(sexLabel(member))}</b>／生年月日：<b>${esc(fmtBirthdate(member.birthdate))}</b>（${ageOnJstDate(member.birthdate, new Date())}歳）${gradeOf(member) !== null ? `／学年：<b>${gradeOf(member)}年</b>` : ""}${memberSportEntry(member) ? `／競技：<b>${esc(memberSportLabel(member))}</b>` : ""}${idealWeightOf(member) !== null ? `／理想体重：<b>${fmt1(idealWeightOf(member))}kg</b>` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを変更する</a></p>
-      <p class="note" style="margin-top:4px;">目安の摂取カロリーの計算に使っています。</p>` : `<p style="font-size:13px;margin-top:6px;">プロフィール（生年月日・性別）が未登録です。登録すると、「目安の摂取カロリー」がより正確に計算できます。${gradeOf(member) !== null ? `学年は <b>${gradeOf(member)}年</b> で登録されています。` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを登録する</a></p>`}
+      <p class="note" style="margin-top:4px;">目安カロリーの計算に使います。</p>` : `<p style="font-size:13px;margin-top:6px;">プロフィール（生年月日・性別）が未登録です。登録すると、「目安の摂取カロリー」がより正確に計算できます。${gradeOf(member) !== null ? `学年は <b>${gradeOf(member)}年</b> で登録されています。` : ""}　<a href="/t/${esc(team.slug)}/member/${member.id}/profile">プロフィールを登録する</a></p>`}
     </div>`;
   }
   /* プッシュ通知の案内・設定カード（本人ビューだけ。2026-12-04 本人指示で追加）。
