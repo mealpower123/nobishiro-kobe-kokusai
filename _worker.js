@@ -5980,8 +5980,6 @@ async function personalPage(env, team, member, notice = "", ownView = false, coa
       <div class="dash-h">目標の摂取カロリー（理想体重 × 70kcal）</div>
       <div class="num" style="font-size:34px;">約 ${fmtInt(ic.kcal)}<small> kcal</small></div>
       <p style="font-size:14px;margin-top:10px;">理想体重（目標体重）<b>${fmt1(ic.idealWeight)}kg</b> × 70kcal で計算した、練習・試合の日の目標です。</p>
-      <p style="font-size:14px;margin-top:6px;">増量したい場合は <b>＋500〜1,000kcal</b> が目安です（2週間で1〜2kg増量の目安／約${fmtInt(ic.kcal + 500)}〜${fmtInt(ic.kcal + 1000)}kcal）。</p>
-      <p class="note" style="margin-top:6px;">減量したい場合は、目標にあわせてカロリーを制限する必要があります。</p>
       <details style="margin-top:12px;">
         <summary style="cursor:pointer;font-size:13.5px;font-weight:700;"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:800;vertical-align:-5px;margin-right:6px;">i</span>計算の内訳・方法</summary>
         <p style="font-size:13.5px;margin-top:8px;">${detailParts.join("・")}</p>
