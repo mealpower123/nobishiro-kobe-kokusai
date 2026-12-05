@@ -4665,6 +4665,32 @@ async function parseTrainingForm(env, memberId, f) {
   return { item, date, value };
 }
 
+/* 一括入力の検証（2026-12-06 本人指示で追加）：日付1つ＋全種目の入力欄から、
+   数値が入っている種目だけを記録対象にする。検証ルールは1件ずつの入力
+   （parseTrainingForm）とそろえる。全欄空欄はエラーにする */
+function parseTrainingBulkForm(f, items) {
+  const date = String(f.log_date || "").trim();
+  if (!validLogDate(date)) return { error: "日付を正しく入力してください。" };
+  const entries = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const raw = String(f[`bulk_value_${i}`] ?? "").trim();
+    if (raw === "") continue;
+    const value = num(raw);
+    if (value === null || value <= 0) {
+      return { error: `${item.label}の数値を正しく入力してください。` };
+    }
+    if (value < item.min || value > item.max) {
+      return { error: item.custom
+        ? `${item.label}の数値が大きすぎます。入力をご確認ください。`
+        : `${item.label}の数値は ${item.min}〜${item.max} ${item.unit} の範囲で入力してください。` };
+    }
+    entries.push({ item, value });
+  }
+  if (!entries.length) return { error: "どれか1つ以上の種目に、記録の数値を入力してください。" };
+  return { date, entries };
+}
+
 /* トレーニング推移グラフ（測定グラフと同じ描画仕様。横軸は日付、点は記録1件ごと） */
 function trainingChartSvg(entries, item) {
   const W = 320, H = 140, left = 44, right = 308, top = 24, bottom = 106;
@@ -5607,6 +5633,7 @@ function trainingSection(team, member, logs, editable, items) {
     manage = `
       <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;">
         <a class="btn orange" href="${base}/training/new">トレーニング記録を追加する</a>
+        <a class="btn" href="${base}/training/bulk" style="background:#fff;color:#2B2622;border:1px solid var(--line);">まとめて入力する</a>
         <a class="btn" href="${base}/training-item/new" style="background:#fff;color:#2B2622;border:1px solid var(--line);">種目を追加する</a>
       </div>
       <p class="note">基本の7種目に加えて、自分の種目も追加できます（追加した種目も、推移グラフと「現在のベスト」が自動で出ます）。</p>
@@ -5645,6 +5672,34 @@ function trainingFormPage(team, member, log, error = "", vals = null, items = nu
   </div>
   <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a></p>`;
   return layout({ title: `トレーニング記録を${isEdit ? "編集" : "追加"}`, headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
+}
+
+/* 一括入力フォーム（2026-12-06 本人指示で追加）：日付を1つ選び、その日の分として
+   全種目（固定7種目＋本人のカスタム種目）の入力欄を一覧で出す。
+   数値を入れた種目だけが記録され、空欄の種目は記録されない */
+function trainingBulkFormPage(team, member, error = "", vals = null, items = null) {
+  const allItems = items || TRAINING_ITEMS;
+  const v = vals || { log_date: todayJst(), values: [] };
+  const action = `/t/${esc(team.slug)}/member/${member.id}/training/bulk`;
+  const rows = allItems.map((t, i) => `
+      <label>${esc(t.label)}（${esc(t.unit)}）</label>
+      <input name="bulk_value_${i}" type="number" step="any" min="0" inputmode="decimal" placeholder="数値を入力（空欄なら記録しません）" value="${esc(v.values[i] ?? "")}">`).join("");
+  const body = `
+  <h2>トレーニング記録をまとめて入力</h2>
+  <div class="card">
+    ${error ? `<div class="error">${esc(error)}</div>` : ""}
+    <form method="POST" action="${action}">
+      <p style="font-weight:800;">${esc(member.name)} さん</p>
+      <label>日付</label>
+      <input name="log_date" type="date" required value="${esc(v.log_date)}">
+      ${rows}
+      <p class="note">数値を入れた種目だけが記録されます。空欄の種目は記録されません。</p>
+      <p class="note">数値の範囲：垂直跳び 5〜150cm／スクワット・デッドリフト・ベンチプレス 1〜500kg／スイングスピード 30〜200km/h／50m走・30m走 2〜60秒。自分で追加した種目は、正の数値で入力してください</p>
+      <button class="btn" type="submit">この内容で登録する</button>
+    </form>
+  </div>
+  <p><a href="/t/${esc(team.slug)}/member/${member.id}">← 個人ページに戻る</a></p>`;
+  return layout({ title: "トレーニング記録をまとめて入力", headerSub: `${team.name}｜${member.name} さん`, body, badge: teamBadge(team) });
 }
 
 /* 種目の追加・編集フォーム（選手本人のカスタム種目）。
@@ -7616,6 +7671,35 @@ async function handleTeam(env, request, url, path, ctx) {
         "INSERT INTO training_logs (team_id, member_id, item, log_date, value, created_at) VALUES (?, ?, ?, ?, ?, ?)"
       ).bind(team.id, g.member.id, parsed.item.key, parsed.date, parsed.value, nowIso()).run();
       return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent(`${parsed.item.label}の記録を追加しました`)}`);
+    }
+  }
+
+  /* 一括入力（2026-12-06 本人指示で追加）：日付1つ＋全種目の入力欄で、
+     数値が入っている種目だけを記録する。ガードは1件ずつの入力と共通＝trainingGuard。
+     保存する記録の形式は1件ずつの入力と同一 */
+  const tb = rest.match(/^\/member\/(\d+)\/training\/bulk$/);
+  if (tb) {
+    const g = await trainingGuard(Number(tb[1]));
+    if (g.error) return g.error;
+    const items = await memberTrainingItems(env, g.member.id);
+    if (method === "GET") return html(trainingBulkFormPage(team, g.member, "", null, items));
+    if (method === "POST") {
+      const f = await readForm(request);
+      const parsed = parseTrainingBulkForm(f, items);
+      if (parsed.error) {
+        const vals = {
+          log_date: String(f.log_date || ""),
+          values: items.map((_, i) => String(f[`bulk_value_${i}`] ?? "")),
+        };
+        return html(trainingBulkFormPage(team, g.member, parsed.error, vals, items), 400);
+      }
+      const ts = nowIso();
+      for (const e of parsed.entries) {
+        await env.DB.prepare(
+          "INSERT INTO training_logs (team_id, member_id, item, log_date, value, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(team.id, g.member.id, e.item.key, parsed.date, e.value, ts).run();
+      }
+      return redirect(`/t/${team.slug}/member/${g.member.id}?msg=${encodeURIComponent(`${parsed.entries.length}件の記録を追加しました`)}`);
     }
   }
 
